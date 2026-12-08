@@ -1,0 +1,17 @@
+{
+ "run_id": "20261207-205625-d15f50",
+ "who": "timgordontg",
+ "title": "Priority 1 (engrim Show HN launch). Continue on the README-audit branch. Fix the code bugs found in docs/launch/README_AUDIT.md: (1)\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/test_doctor.py",
+  "tests/test_setup.py",
+  "tests/conftest.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1796694995.9260168,
+ "updated_at": 1796694995.9260168,
+ "state": "working",
+ "contracts": []
+}
