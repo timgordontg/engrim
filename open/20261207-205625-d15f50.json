@@ -27,8 +27,8 @@
  },
  "pr": null,
  "started_at": 1796694995.9260168,
- "updated_at": 1796695289.09909,
- "state": "working",
+ "updated_at": 1796695290.845124,
+ "state": "proposed",
  "contracts": [
   {
    "file": "src/engrim/cli.py",
