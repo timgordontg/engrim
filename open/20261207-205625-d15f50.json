@@ -4,14 +4,38 @@
  "title": "Priority 1 (engrim Show HN launch). Continue on the README-audit branch. Fix the code bugs found in docs/launch/README_AUDIT.md: (1)\u2026",
  "files": [
   "src/engrim/cli.py",
+  "tests/test_hook_repair.py",
   "tests/test_doctor.py",
   "tests/test_setup.py",
   "tests/conftest.py"
  ],
- "symbols": {},
+ "symbols": {
+  "src/engrim/cli.py": [
+   "cmd_recall",
+   "_check_cmd_bin",
+   "_setup_claude",
+   "cmd_doctor"
+  ],
+  "tests/test_hook_repair.py": [
+   "env",
+   "_write_settings",
+   "_commands",
+   "test_doctor_fix_rewrites_claude_hooks_with_stale_binary",
+   "test_doctor_fix_keeps_a_strict_stop_hook_strict",
+   "test_setup_strict_rewrites_existing_stop_hook"
+  ]
+ },
  "pr": null,
  "started_at": 1796694995.9260168,
- "updated_at": 1796694995.9260168,
+ "updated_at": 1796695289.09909,
  "state": "working",
- "contracts": []
+ "contracts": [
+  {
+   "file": "src/engrim/cli.py",
+   "name": "check_cmd_bin",
+   "was": "def check_cmd_bin(cmd_str: str)",
+   "now": "",
+   "kind": "method"
+  }
+ ]
 }
