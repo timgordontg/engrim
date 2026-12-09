@@ -28,7 +28,7 @@ It solves the **"200,000-token context window trap"** (where coding models suffe
 |:---|:---|:---|
 | **Context Window** | **Attention Dilution**: 150k+ tokens re-sent on every turn; models lose reasoning sharpness and hallucinate past constraints. | **Precision Working Memory**: ~4,000 chars (<1,000 tokens, <1% of context) injected at boot. Zero attention dilution. |
 | **Session Clearing** | **Context Reset on `/clear`**: Clearing chat wipes agent context to zero; you spend minutes re-explaining rules and architecture. | **Continue-As-Clear**: Clear anytime (`/clear`). Decisions, active state, and `[▶ RESUME HERE]` reload instantly. |
-| **Agent Ecosystem** | **Vendor Silos**: Decisions made in Claude Code are invisible in Antigravity, Cursor, Codex, Copilot CLI, or OpenCode. | **Universal Substrate**: One local SQLite store (`~/.engrim/memory.db`) shared across all 6 major harnesses. |
+| **Agent Ecosystem** | **Vendor Silos**: Decisions made in Claude Code are invisible in Antigravity, Cursor, Codex, Copilot CLI, or OpenCode. | **Universal Substrate**: One local SQLite store (`~/.engrim/memory.db`) shared across every supported harness. |
 | **Hook Reliability** | **Silent Failures**: Moving across machines or OSes silently breaks hardcoded binary paths with no error message. | **Self-Healing Diagnostics**: `engrim doctor --fix` checks the supported hook and MCP configurations and repairs stale binary paths. |
 | **Data Privacy** | **SaaS Cloud Leakage**: Proprietary code and architectural constraints sent to third-party memory APIs. | **100% Local & Private**: Stored locally in SQLite WAL mode (POSIX `0600`). No telemetry, no cloud sync, no tracking. |
 
@@ -104,6 +104,9 @@ engrim setup
 - If `~/.codex` exists $\rightarrow$ wires Codex CLI native command hooks and managed global `AGENTS.md` guidance. MCP stays opt-in.
 - If `~/.config/opencode` exists $\rightarrow$ writes OpenCode plugin, registers MCP server, and adds `AGENTS.md` notes.
 - If `~/.copilot` exists $\rightarrow$ wires Copilot CLI hooks and the Engrim status line, registers the MCP server, and adds `copilot-instructions.md` notes.
+- If none of these directories exist $\rightarrow$ defaults to Claude Code setup (pass a flag below to wire a different environment).
+
+The first run also downloads the small `model2vec` embedding model used for semantic recall (set `ENGRIM_EMBED=off` to skip it and run lexical-only).
 
 ---
 
@@ -122,7 +125,7 @@ engrim doctor --fix
 engrim doctor --json
 ```
 
-**Real output:**
+**Example output** (all six environments wired, Codex MCP left off):
 ```text
 ================================================================================
                  🩺 ENGRIM DOCTOR: DIAGNOSTIC HEALTH CHECK                    
@@ -145,28 +148,35 @@ Project    : /workspace/my-project
 
 [3] Agent Environments & Hooks
   Google Antigravity (~/.gemini):
-    ✓ PreInvocation hook: valid
-    ✓ Stop hook: valid
+    ✓ PreInvocation hook: valid (self-healing fallback: active)
+    ✓ Stop hook: valid (self-healing fallback: active)
+    ✓ MCP server: /home/user/.local/bin/engrim (valid)
     ✓ MCP server: /home/user/.local/bin/engrim (valid)
     ✓ Skill deployed: yes
   Claude Code (~/.claude):
-    ✓ SessionStart hook: valid
-    ✓ SessionEnd hook: valid
-    ✓ Stop hook: valid
-    ✓ UserPromptSubmit hook: valid
+    ✓ SessionStart hook: valid (self-healing fallback: active)
+    ✓ SessionEnd hook: valid (self-healing fallback: active)
+    ✓ Stop hook: valid (self-healing fallback: active)
+    ✓ UserPromptSubmit hook: valid (self-healing fallback: active)
+  Cursor (~/.cursor):
+    ✓ MCP registration: valid
+  OpenCode (~/.config/opencode):
+    ✓ MCP registration: valid
+    ✓ Plugin installed: yes
   Codex CLI (~/.codex):
     ✓ SessionStart hook: valid
     ✓ SessionEnd hook: valid
     ✓ Stop hook: valid
     ✓ UserPromptSubmit hook: valid
-    ✓ Managed AGENTS.md guidance: present
     • MCP registration: optional, not configured
+    ✓ AGENTS.md guidance: managed
   GitHub Copilot CLI (~/.copilot):
     ✓ sessionStart hook: valid
     ✓ userPromptSubmitted hook: valid
     ✓ agentStop hook: valid
-    ✓ MCP server: /home/user/.local/bin/engrim (valid)
-    ✓ Status line: configured
+    ✓ MCP registration: valid
+    ✓ Assistant capture: healthy
+    ✓ Engrim status line: valid
 
 ================================================================================
 Result: All systems healthy. Zero issues detected across all agent hosts.
@@ -175,6 +185,7 @@ Result: All systems healthy. Zero issues detected across all agent hosts.
 
 - **Self-Healing Path Fallback**: Hook commands feature portable PATH fallback (`<bin> || engrim ... || true`) ensuring sessions never experience silent hook failures when directories move or dotfiles sync across machines.
 - **Deep Integrity Audit**: Validates SQLite WAL mode, database consistency (`PRAGMA integrity_check`), active records, and semantic model readiness (`model2vec`).
+- **Exit code**: `engrim doctor` exits `1` when it finds an issue, so it can gate a CI step. If the `codex` command is not on `PATH`, the optional Codex MCP check is reported as a notice instead of a failure.
 
 ---
 
@@ -328,8 +339,8 @@ engrim serve --mcp
 
 | Tool | Signature | Purpose |
 |---|---|---|
-| `engrim_recall` | `(query: str, project: str = "auto", k: int = 5, type: str = None, tag: str = None)` | Search project memory using hybrid ranking (optionally filter by type or tag). |
-| `engrim_add` | `(type: str, summary: str, detail: str = None, tags: list[str] = [])` | Write a durable memory record persisted across sessions. |
+| `engrim_recall` | `(query: str, project: str = "auto", k: int = 5, type: str = None, tag: str = None, include_stale: bool = False)` | Search project memory using hybrid ranking (optionally filter by type or tag; `include_stale` adds superseded/done records). |
+| `engrim_add` | `(type: str, summary: str, detail: str = None, tags: list[str] = [], project: str = "auto", global: bool = False, origin_agent: str = None)` | Write a durable memory record persisted across sessions (`global` stores it in the cross-project user layer). |
 | `engrim_context` | `(project: str = "auto", budget: int = 4000)` | Retrieve the session-boot memory pack within a character budget. |
 | `engrim_review` | `(project: str = "auto")` | Check uncaptured decisions from transcript logs before clearing. |
 
@@ -341,21 +352,22 @@ engrim serve --mcp
 
 | Command | Usage | Description |
 |---|---|---|
-| `engrim add` | `engrim add -t decision -s "..." [--origin-agent agy]` | Insert memory record (types: `decision`, `fact`, `feedback`, `state`, `user`, `reference`). |
+| `engrim add` | `engrim add -t decision -s "..." [-d "why"] [--tags a,b] [--origin-agent antigravity]` | Insert memory record (types: `decision`, `fact`, `feedback`, `state`, `user`, `reference`). |
 | `engrim recall` | `engrim recall -q "database" [--tag auth]` | Ranked hybrid recall for the project (`--tag` filters by tag; `--log` searches raw turns). |
 | `engrim context` | `engrim context [-b 4000]` | Priority-ordered, budget-capped session-boot pack. |
 | `engrim doctor` | `engrim doctor [--fix] [--json]` | Comprehensive health & environment diagnostic across SQLite, semantic engine, and hooks (`--fix` auto-repairs paths). |
 | `engrim hook` | `engrim hook --agent agy --event boot` | Agent lifecycle hook runner for Claude Code, Antigravity, Codex, Copilot CLI, and OpenCode (`--agent opencode --event boot\|prompt\|stop`). |
-| `engrim setup` | `engrim setup [--agy\|--claude\|--cursor\|--codex\|--codex-mcp\|--opencode\|--copilot\|--all] [--strict]` | Universal multi-agent environment configuration. `--codex-mcp` implies `--codex`; `--strict` wires gate mode. |
+| `engrim setup` | `engrim setup [--agy\|--claude\|--cursor\|--codex\|--codex-mcp\|--opencode\|--copilot\|--all] [--strict] [--dry-run]` | Universal multi-agent environment configuration. `--codex-mcp` implies `--codex` and needs the `codex` command on `PATH`; `--strict` wires the Claude Code Stop hook in gate mode. |
+| `engrim uninstall` | `engrim uninstall [--agy\|--claude\|--cursor\|--codex\|--opencode\|--copilot\|--all] [--dry-run]` | Remove engrim's hooks, MCP entries and notes from agent environments. Never deletes the package or `~/.engrim/memory.db`. |
 | `engrim serve` | `engrim serve --mcp` | Start stdio MCP server for agent integrations. |
 | `engrim review` | `engrim review [--strict]` | "Safe to clear" coverage check: scans logs for uncurated decisions (`--strict` exits 2 if uncaptured). |
-| `engrim prune` | `engrim prune [--keep-days <N> \| --all \| --vacuum]` | Purge old transcript logs and VACUUM the SQLite DB (opt-in retention; off by default). |
+| `engrim prune` | `engrim prune [--keep-days <N> \| --all \| --vacuum] [--dry-run]` | Purge old transcript logs and VACUUM the SQLite DB (opt-in retention; off by default). `--all` without `--keep-days` purges every project's transcript log; curated records are never touched. |
 | `engrim list` | `engrim list [-k 20] [--tag auth]` | List recent memories for the current project (supports `--tag`). |
 | `engrim project` | `engrim project [-p PROJECT \| --global \| --all] [--json]` | Records, active count and last write for one project tag (the current one by default), or every tag with `--all`. |
 | `engrim projects` | `engrim projects [--json]` | Every project's counts: the same as `engrim project --all`. |
 | `engrim supersede`| `engrim supersede --id 12 --status superseded` | Mark a record superseded without erasing history. |
 | `engrim retire` | `engrim retire [--all] [--dry-run] [--json]` | Mark active `resume-pointer` record(s) done once their work is finished (never erases). |
-| `engrim sync` | `engrim sync [DIR]` | Mirror markdown memories into the store (idempotent seed-once). |
+| `engrim sync` | `engrim sync DIR \| --claude` | Mirror a markdown memory directory (or Claude Code's per-project memory with `--claude`) into the store (idempotent seed-once). |
 | `engrim merge` | `engrim merge OTHER.db [--dry-run]` | Fold another store's records into this one (content-keyed, idempotent; retirements carry over). |
 | `engrim backup` | `engrim backup COPY.db [--force] [--json]` | Consistent copy of the store via SQLite's online backup API (safe while agents hold it open). |
 
@@ -398,7 +410,7 @@ Engrim maintains a strict, transparent architectural boundary between open-sourc
 ## 11. Security & Privacy
 
 - **100% Local & Offline**: All memory records and flight-recorder logs reside in your local SQLite file (`~/.engrim/memory.db`). No telemetry, no cloud sync, no tracking.
-- **CPU-Only Vector Inference**: Uses `model2vec` for static embeddings (~30ms load time, no GPU required, runs on CPU). Can run pure-lexical (`ENGRIM_EMBED=off`) for zero extra dependencies.
+- **CPU-Only Vector Inference**: Uses `model2vec` for static embeddings (~30ms load time, no GPU required, runs on CPU). Set `ENGRIM_EMBED=off` to skip the model and run pure-lexical (FTS5 bm25) recall.
 - **POSIX Owner Permissions**: Databases are created with restricted owner-only permissions (`0600`).
 - **Git Safe**: `*.db` is gitignored by default; memories are never accidentally committed to public version control.
 
