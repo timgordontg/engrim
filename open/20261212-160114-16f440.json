@@ -3,13 +3,124 @@
  "who": "timgordontg",
  "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its bet is a curated, high-signal store). RETRY of #31, which died on Claude's\u2026",
  "files": [
+  "README.md",
+  "docs/review/BUNDLE_24_25.md",
+  "docs/review/LIVE_STORE_EVAL.md",
   "src/engrim/cli.py",
+  "src/engrim/mcp_server.py",
+  "tests/test_add_dedup.py",
+  "tests/test_add_dedup_negation.py",
+  "tests/test_add_dedup_numbers.py",
+  "tests/test_add_dedup_order.py",
+  "tests/test_live_store_eval.py",
+  "tests/test_mcp_review_role.py",
+  "tests/test_review_false_positives.py",
+  "tests/test_review_held_reversal.py",
   "tests/test_engrim.py"
  ],
- "symbols": {},
+ "symbols": {
+  "README.md": [],
+  "docs/review/BUNDLE_24_25.md": [],
+  "docs/review/LIVE_STORE_EVAL.md": [],
+  "src/engrim/cli.py": [
+   "_dup_tokens",
+   "find_duplicate",
+   "cmd_add",
+   "_recent_tail",
+   "_uncaptured_count",
+   "_strip_pasted_doc",
+   "_decision_snippet",
+   "_semantic_decision_snippet",
+   "_is_captured",
+   "_hold_norm",
+   "_record_holds_snippet",
+   "_lcs_len",
+   "cmd_review",
+   "build_parser"
+  ],
+  "src/engrim/mcp_server.py": [
+   "_tool_add",
+   "_tool_review"
+  ],
+  "tests/test_add_dedup.py": [
+   "_add",
+   "_count",
+   "test_exact_duplicate_is_skipped",
+   "test_punctuation_and_case_only_duplicate_is_skipped",
+   "test_near_duplicate_is_skipped",
+   "test_distinct_summary_is_not_a_duplicate",
+   "test_different_project_is_not_a_duplicate",
+   "test_superseded_record_is_not_a_duplicate",
+   "test_force_inserts_duplicate",
+   "test_mcp_add_reports_duplicate_of"
+  ],
+  "tests/test_add_dedup_negation.py": [
+   "_add",
+   "test_negated_summary_is_not_a_duplicate"
+  ],
+  "tests/test_add_dedup_numbers.py": [
+   "_add",
+   "test_different_date_long_summary_is_not_a_duplicate"
+  ],
+  "tests/test_add_dedup_order.py": [
+   "_add",
+   "_count",
+   "test_different_date_same_digits_is_not_a_duplicate",
+   "test_reversed_meaning_is_not_a_duplicate"
+  ],
+  "tests/test_live_store_eval.py": [
+   "_old_decision_snippet",
+   "live_copy",
+   "_Earlier",
+   "_Earlier.__init__",
+   "_Earlier.execute",
+   "_dedup_pairs",
+   "_review_drops",
+   "test_live_store_eval"
+  ],
+  "tests/test_mcp_review_role.py": [
+   "_log",
+   "_uncaptured",
+   "test_mcp_review_skips_user_pasted_doc_but_keeps_agent_wrapup"
+  ],
+  "tests/test_review_false_positives.py": [
+   "store",
+   "_log",
+   "_review",
+   "test_pasted_template_lines_are_not_flagged",
+   "test_placeholder_line_is_template_even_alone",
+   "test_prose_typed_before_a_paste_survives",
+   "test_genuine_short_decision_is_still_flagged",
+   "test_decision_held_by_active_record_is_not_flagged",
+   "test_superseded_record_does_not_count_as_captured",
+   "test_record_in_other_project_does_not_count",
+   "test_negated_decision_is_not_held_by_affirmative_record",
+   "test_assistant_bulleted_wrapup_decision_still_flagged",
+   "test_generic_type_is_not_a_placeholder",
+   "test_reversed_decision_not_held_by_old_record"
+  ],
+  "tests/test_review_held_reversal.py": [
+   "test_reversal_without_contrast_phrase_not_held"
+  ]
+ },
  "pr": null,
  "started_at": 1797109286.7912264,
- "updated_at": 1797109286.7912264,
+ "updated_at": 1797109925.0202677,
  "state": "working",
- "contracts": []
+ "contracts": [
+  {
+   "file": "src/engrim/cli.py",
+   "name": "_decision_snippet",
+   "was": "def _decision_snippet(text, cues=_DECISION_CUES)",
+   "now": "def _decision_snippet(text, cues=_DECISION_CUES, role=None)",
+   "kind": "function"
+  },
+  {
+   "file": "src/engrim/cli.py",
+   "name": "_semantic_decision_snippet",
+   "was": "def _semantic_decision_snippet(content, fn, exemplar_vecs)",
+   "now": "def _semantic_decision_snippet(content, fn, exemplar_vecs, role=None)",
+   "kind": "function"
+  }
+ ]
 }
