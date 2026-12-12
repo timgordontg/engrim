@@ -1,0 +1,19 @@
+{
+ "run_id": "20261212-060508-6e4abf",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its whole bet is a curated, high-signal store). MEASURED in Tim's live store on\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "src/engrim/mcp_server.py",
+  "src/engrim/__init__.py",
+  "README.md",
+  "tests/test_engrim.py",
+  "tests/test_mcp.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797073518.725184,
+ "updated_at": 1797073518.725184,
+ "state": "working",
+ "contracts": []
+}
