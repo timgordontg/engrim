@@ -1,0 +1,17 @@
+{
+ "run_id": "20261212-064859-760150",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; STEERING: bundle related small tasks into one review). Two finished, unmerged\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "src/engrim/mcp_server.py",
+  "tests/test_engrim.py",
+  "tests/test_mcp.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797076150.3572514,
+ "updated_at": 1797076150.3572514,
+ "state": "working",
+ "contracts": []
+}
