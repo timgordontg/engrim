@@ -3,17 +3,48 @@
  "who": "timgordontg",
  "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its whole bet is a curated, high-signal store). MEASURED in Tim's live store on\u2026",
  "files": [
+  "README.md",
   "src/engrim/cli.py",
   "src/engrim/mcp_server.py",
+  "tests/test_add_dedup.py",
+  "tests/test_add_dedup_order.py",
   "src/engrim/__init__.py",
-  "README.md",
   "tests/test_engrim.py",
   "tests/test_mcp.py"
  ],
- "symbols": {},
+ "symbols": {
+  "README.md": [],
+  "src/engrim/cli.py": [
+   "_dup_tokens",
+   "find_duplicate",
+   "cmd_add",
+   "build_parser"
+  ],
+  "src/engrim/mcp_server.py": [
+   "_tool_add"
+  ],
+  "tests/test_add_dedup.py": [
+   "_add",
+   "_count",
+   "test_exact_duplicate_is_skipped",
+   "test_punctuation_and_case_only_duplicate_is_skipped",
+   "test_near_duplicate_is_skipped",
+   "test_distinct_summary_is_not_a_duplicate",
+   "test_different_project_is_not_a_duplicate",
+   "test_superseded_record_is_not_a_duplicate",
+   "test_force_inserts_duplicate",
+   "test_mcp_add_reports_duplicate_of"
+  ],
+  "tests/test_add_dedup_order.py": [
+   "_add",
+   "_count",
+   "test_different_date_same_digits_is_not_a_duplicate",
+   "test_reversed_meaning_is_not_a_duplicate"
+  ]
+ },
  "pr": null,
  "started_at": 1797073518.725184,
- "updated_at": 1797073518.725184,
+ "updated_at": 1797073811.4011674,
  "state": "working",
  "contracts": []
 }
