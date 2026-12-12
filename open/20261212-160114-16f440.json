@@ -1,0 +1,15 @@
+{
+ "run_id": "20261212-160114-16f440",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its bet is a curated, high-signal store). RETRY of #31, which died on Claude's\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/test_engrim.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797109286.7912264,
+ "updated_at": 1797109286.7912264,
+ "state": "working",
+ "contracts": []
+}
