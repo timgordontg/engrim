@@ -1,0 +1,15 @@
+{
+ "run_id": "20261212-122709-420751",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its bet is a curated, high-signal store). Bundle #26 (= #24 duplicate guard on\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/conftest.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797096442.462676,
+ "updated_at": 1797096442.462676,
+ "state": "working",
+ "contracts": []
+}
