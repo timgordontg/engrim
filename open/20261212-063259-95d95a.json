@@ -4,12 +4,56 @@
  "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its bet is high-signal curation, and 'engrim review' is the nudge that drives\u2026",
  "files": [
   "src/engrim/cli.py",
+  "tests/test_review_false_positives.py",
   "tests/test_capture.py"
  ],
- "symbols": {},
+ "symbols": {
+  "src/engrim/cli.py": [
+   "_recent_tail",
+   "_uncaptured_count",
+   "_strip_pasted_doc",
+   "_decision_snippet",
+   "_semantic_decision_snippet",
+   "_is_captured",
+   "_hold_norm",
+   "_record_holds_snippet",
+   "cmd_review"
+  ],
+  "tests/test_review_false_positives.py": [
+   "store",
+   "_log",
+   "_review",
+   "test_pasted_template_lines_are_not_flagged",
+   "test_placeholder_line_is_template_even_alone",
+   "test_prose_typed_before_a_paste_survives",
+   "test_genuine_short_decision_is_still_flagged",
+   "test_decision_held_by_active_record_is_not_flagged",
+   "test_superseded_record_does_not_count_as_captured",
+   "test_record_in_other_project_does_not_count",
+   "test_negated_decision_is_not_held_by_affirmative_record",
+   "test_assistant_bulleted_wrapup_decision_still_flagged",
+   "test_generic_type_is_not_a_placeholder",
+   "test_reversed_decision_not_held_by_old_record"
+  ]
+ },
  "pr": null,
  "started_at": 1797075190.3490229,
- "updated_at": 1797075190.3490229,
+ "updated_at": 1797075544.742391,
  "state": "working",
- "contracts": []
+ "contracts": [
+  {
+   "file": "src/engrim/cli.py",
+   "name": "_decision_snippet",
+   "was": "def _decision_snippet(text, cues=_DECISION_CUES)",
+   "now": "def _decision_snippet(text, cues=_DECISION_CUES, role=None)",
+   "kind": "function"
+  },
+  {
+   "file": "src/engrim/cli.py",
+   "name": "_semantic_decision_snippet",
+   "was": "def _semantic_decision_snippet(content, fn, exemplar_vecs)",
+   "now": "def _semantic_decision_snippet(content, fn, exemplar_vecs, role=None)",
+   "kind": "function"
+  }
+ ]
 }
