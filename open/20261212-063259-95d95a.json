@@ -1,0 +1,15 @@
+{
+ "run_id": "20261212-063259-95d95a",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim, Tim's open-source memory tool; its bet is high-signal curation, and 'engrim review' is the nudge that drives\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/test_capture.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797075190.3490229,
+ "updated_at": 1797075190.3490229,
+ "state": "working",
+ "contracts": []
+}
