@@ -2235,7 +2235,14 @@ def cmd_doctor(conn, a) -> None:
                 report["issues"].append(f"Failed to read Claude settings.json: {e}")
 
         md_path = os.path.expanduser("~/.claude/CLAUDE.md")
-        claude_env["claude_md"] = os.path.exists(md_path) and "engrim" in open(md_path, encoding="utf-8", errors="replace").read()
+        has_claude_md = False
+        if os.path.exists(md_path):
+            try:
+                with open(md_path, encoding="utf-8", errors="replace") as f:
+                    has_claude_md = "engrim" in f.read()
+            except OSError:
+                has_claude_md = False
+        claude_env["claude_md"] = has_claude_md
         report["environments"]["claude_code"] = claude_env
 
     # 3c. Cursor (~/.cursor)

@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 from engrim.cli import (
     connect,
@@ -45,6 +46,14 @@ def _read_stdin_payload() -> dict:
     return {}
 
 
+def _reap_process(proc: subprocess.Popen) -> None:
+    """Wait for a background child process so its Popen object is not GC'd while running."""
+    try:
+        proc.wait()
+    except Exception:
+        pass
+
+
 def handle_boot(
     payload: dict | None = None,
     *,
@@ -61,28 +70,53 @@ def handle_boot(
     project = get_project_path(payload)
 
     # Auto-checkpoint baseline in background if checkpoint utility is available
+    checkpoint_proc = None
     try:
-        subprocess.Popen(
+        popen_kwargs: dict = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+        elif sys.platform == "win32":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+            )
+        checkpoint_proc = subprocess.Popen(
             ["checkpoint", "save", "--auto", "-p", project, "-l", "Auto Session Boot Checkpoint"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            **popen_kwargs,
         )
     except Exception:
-        pass
+        checkpoint_proc = None
 
     db = db_path or os.environ.get("ENGRIM_DB", DEFAULT_DB)
     try:
         conn = connect(db)
-        parser = build_parser()
-        args = parser.parse_args(["context", "-p", project])
-        args.agent_directive = True
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            cmd_context(conn, args)
-        conn.close()
+        try:
+            parser = build_parser()
+            args = parser.parse_args(["context", "-p", project])
+            args.agent_directive = True
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cmd_context(conn, args)
+        finally:
+            conn.close()
         context_text = buf.getvalue().strip()
     except Exception as e:
         context_text = f"engrim context error: {e}"
+    finally:
+        if checkpoint_proc is not None:
+            try:
+                if checkpoint_proc.poll() is None:
+                    threading.Thread(
+                        target=_reap_process,
+                        args=(checkpoint_proc,),
+                        daemon=True,
+                    ).start()
+            except Exception:
+                pass
 
     out = {
         "injectSteps": [
