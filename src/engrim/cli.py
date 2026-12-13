@@ -44,7 +44,7 @@ from engrim.hosts import command_has_marker as _cmd_has
 try:
     from engrim import __version__
 except ImportError:
-    __version__ = "1.4.11"
+    __version__ = "1.4.12"
 
 DEFAULT_DB = os.path.expanduser("~/.engrim/memory.db")
 TYPES = ("decision", "fact", "feedback", "state", "reference", "user")
@@ -741,7 +741,8 @@ def _assist_block(conn, project, prompt, k=5, budget=600) -> str:
         if unc >= _ASSIST_CURATE_FLOOR:
             directive = (f"\n[engrim · auto-curate] {unc} decisions are logged but not yet in curated "
                          "memory. Before your next reply, SILENTLY `engrim add` the durable ones "
-                         "(skip chatter, reversed calls, and false-positives); don't announce it. "
+                         "(skip chatter, reversed calls, and false-positives); if none are durable, "
+                         "run `engrim review --dismiss` instead. Don't announce it. "
                          "Record what was MEASURED, not what was concluded - 'momentum score is the "
                          "constant 92.0' ages well; 'momentum looks broken' doesn't.")
     except Exception:
@@ -936,12 +937,16 @@ def _capture_floor(conn, project):
     return _parse_ts(row[0]) if row and row[0] else None
 
 
-def _past_floor(r, floor, i, scan):
+def _past_floor(r, floor, i, scan, ack=None):
     """Stop condition for a recency scan iterating log rows newest-first. Hybrid window: always scan
     the lean recent `scan` turns, AND extend back to the capture floor - stop only once a turn is
     BOTH outside the recent window and older than the last capture. The recent window protects a
     just-made decision even when a later unrelated `add` moved the floor past it; the floor extends
     reach for a decision buried under a long tail of chatter (or a mid-capture session kill)."""
+    if ack is not None:                    # `review --dismiss`: everything up to here was vetted
+        rts = _parse_ts(r["ts"])
+        if rts is None or rts <= ack:
+            return True
     if i < scan:
         return False                       # always scan the lean recent window
     if floor is None:
@@ -952,19 +957,60 @@ def _past_floor(r, floor, i, scan):
     return rts is None or rts < floor      # past window AND before the last capture -> stop
 
 
+_ACK_KEY = "review_ack"
+
+
+def _review_ack(conn, project):
+    """Instant up to which `engrim review --dismiss` vetted the log as holding nothing worth curating.
+    Without it the only way to quiet the nudge was an `add`, so an all-noise backlog forced either a
+    junk record or a nudge on every prompt forever. None if never dismissed."""
+    try:
+        return _parse_ts(_meta_get(conn, project, _ACK_KEY))
+    except Exception:
+        return None
+
+
+# engrim's OWN output, echoed back into the log (a tool result of `engrim review`, the boot pack, the
+# minder's pull). Its quoted snippets carry decision cues, so without this every review re-flagged the
+# candidates it had just printed, plus any system-prompt text a quoted line happened to contain: a
+# self-feeding backlog no `add` could clear. Line-based so a real decision in the same turn survives.
+_ECHO_LINE = re.compile(
+    r"^\s*(?:"
+    r"·\s*\[\d{4}-\d\d-\d\dT[\d:]+\]"                       # review candidate bullet
+    r"|-\s*\[\d{4}-\d\d-\d\dT[\d:]+\]"                      # boot pack RECENT tail
+    r"|-\s*#\d+\s*\[[A-Z]+\]"                                # boot pack record
+    r"|-\s*\[(?:decision|fact|feedback|state|user|reference)\]"   # minder pull
+    r"|\"(?:summary|snippet)\":\s*\""                               # MCP review/recall JSON
+    r"|review · project="
+    r"|\d+ decision-signal turn"
+    r"|⚠ these recent decisions"
+    r"|capture with:"
+    r"|\[engrim · auto-curate\]"
+    r"|\[⟳ AUTO-CURATE"
+    r")")
+
+
+def _strip_engrim_echo(content):
+    """`content` minus the lines engrim itself printed (see _ECHO_LINE)."""
+    if not content:
+        return ""
+    lines = content.replace("\r", "").split("\n")
+    return "\n".join(ln for ln in lines if not _ECHO_LINE.match(ln))
+
+
 def _recent_tail(conn, project, scan=_TAIL_SCAN, max_items=_TAIL_MAX_ITEMS, budget=_TAIL_BUDGET):
     """Recent uncaptured decision-signal turns from the log, newest-first, under a hard item + char cap.
     Reuses review's detector; dedups against curated memory lexically so the boot stays fast."""
-    floor = _capture_floor(conn, project)
+    floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     rows = conn.execute(
         "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     tail_cues = _DECISION_CUES + _OPENTASK_CUES   # continuity: surface open loops, not just decisions
     seen, out, used = set(), [], 0
     for i, r in enumerate(rows):
-        if _past_floor(r, floor, i, scan):       # reached the last capture point / lean window
+        if _past_floor(r, floor, i, scan, ack):  # reached the last capture point / lean window
             break
-        content = r["content"] or ""
+        content = _strip_engrim_echo(r["content"])
         if not any(cue in content.lower() for cue in tail_cues):
             continue
         snip = _decision_snippet(content, tail_cues)
@@ -996,7 +1042,8 @@ def _uncaptured_state_key(conn, project):
         "       (SELECT COUNT(*) FROM memories WHERE project=? AND status='active')",
         (project, project, project)).fetchone()
     mode = os.environ.get("ENGRIM_EMBED", "").strip().lower()
-    return f"{_CAPTURE_CHECK_VERSION}|{row[0]}|{row[1]}|{row[2]}|{mode}"
+    ack = _meta_get(conn, project, _ACK_KEY) or ""
+    return f"{_CAPTURE_CHECK_VERSION}|{row[0]}|{row[1]}|{row[2]}|{mode}|{ack}"
 
 
 def _uncaptured_count(conn, project, scan=_CAPTURE_SCAN, cap=9):
@@ -1018,16 +1065,16 @@ def _uncaptured_count(conn, project, scan=_CAPTURE_SCAN, cap=9):
     except Exception:
         state = None
     try:
-        floor = _capture_floor(conn, project)
+        floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
         rows = conn.execute("SELECT ts, content FROM log WHERE project=? ORDER BY ts DESC LIMIT ?",
                             (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     except Exception:
         return 0
     seen, n = set(), 0
     for i, r in enumerate(rows):
-        if _past_floor(r, floor, i, scan):       # reached the last capture point / lean window
+        if _past_floor(r, floor, i, scan, ack):  # reached the last capture point / lean window
             break
-        content = r["content"] or ""
+        content = _strip_engrim_echo(r["content"])
         if not any(cue in content.lower() for cue in _DECISION_CUES):
             continue
         snip = _decision_snippet(content)
@@ -1110,15 +1157,23 @@ def cmd_context(conn, a) -> None:
     if conn.execute("SELECT 1 FROM log WHERE project = ? LIMIT 1", (project,)).fetchone():
         unc = _uncaptured_count(conn, project)
         if getattr(a, "agent_directive", False):
-            if unc:   # cheap decision-only gate; the agent's `engrim review` does the thorough semantic pass
+            if unc and getattr(a, "after_compact", False):
+                # Same session, context just summarized: the decisions' detail and rationale are now
+                # only in the raw log, so curate before the summary is all that's left to go on.
+                print("\n[⟳ AUTO-CURATE: your context was just compacted. Decisions made before the "
+                      "compaction are in the raw log but NOT in curated memory, and the summary may "
+                      "have dropped their detail and rationale.]")
+            elif unc:   # cheap decision-only gate; the agent's `engrim review` does the thorough semantic pass
                 print("\n[⟳ AUTO-CURATE: a prior session left decisions in the raw log but NOT in curated "
                       "memory (a window-close/limit-expiry can't curate itself). You are the recovery path.]")
+            if unc:
                 print("Before you address the user's message, SILENTLY curate the durable survivors:")
                 print("  1. `engrim review`  → the full uncaptured-decision list (heuristic candidates)")
                 print("  2. for each GENUINELY durable one:  "
                       "engrim add -t <decision|fact|state|feedback> -s \"<one line>\" [-d \"<why>\"]")
                 print("  Skip chatter, reversed calls, and product copy (known false-positives) - keep the "
-                      "store high-signal. Don't announce this; just curate, then proceed.")
+                      "store high-signal. If none are durable, run `engrim review --dismiss` so this "
+                      "stops firing. Don't announce this; just curate, then proceed.")
                 print("  Write what was MEASURED, not what was concluded: 'momentum score is the constant "
                       "92.0' stays true and useful; 'momentum looks broken' rots into a dead end.")
         elif unc:
@@ -1162,15 +1217,24 @@ def cmd_hook(conn, a) -> None:
         handle_session_start(conn, a, payload)
         return
 
+    # SessionStart payload. Claude Code re-fires SessionStart with source="compact" right after it
+    # auto-compacts (summarizes) a long conversation; the pack is re-injected either way, but the
+    # directive then speaks to the SAME session whose detail the summary just dropped. Never block a
+    # manual run on a terminal waiting for stdin.
+    payload = {}
+    try:
+        if not sys.stdin.isatty():
+            payload = json.load(sys.stdin) or {}
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    a.after_compact = payload.get("source") == "compact"
+
     if agent == "codex":
         # Codex supplies the stable workspace path as `cwd` and expects the same JSON hook output
         # shape as Claude Code. Do not run Claude's file-memory seed or transcript-directory sweep:
         # those paths are Claude-specific and would silently point Codex at the wrong store.
-        payload = {}
-        try:
-            payload = json.load(sys.stdin) or {}
-        except Exception:
-            pass
         a.project = _payload_project(payload, a.project)
         event = getattr(a, "event", None) or "sessionstart"
         if event not in ("boot", "sessionstart"):
@@ -3295,7 +3359,7 @@ _DECISION_SEM_FLOOR = 0.45
 _CAPTURED_SIM = 0.45
 
 # Both durable capture caches must expire when the evidence policy changes.
-_CAPTURE_CHECK_VERSION = 2
+_CAPTURE_CHECK_VERSION = 3
 
 
 def _capture_candidate_allowed(snippet, summary, detail):
@@ -3493,6 +3557,15 @@ def cmd_review(conn, a) -> None:
     total_log = conn.execute("SELECT COUNT(*) FROM log WHERE project = ?", (project,)).fetchone()[0]
     curated = conn.execute("SELECT COUNT(*) FROM memories WHERE project = ? AND status = 'active'",
                            (project,)).fetchone()[0]
+    if getattr(a, "dismiss", False):
+        newest = conn.execute("SELECT MAX(ts) FROM log WHERE project = ?", (project,)).fetchone()[0]
+        if not newest:
+            print(f"review · project={project}\n  no transcript log yet - nothing to dismiss.")
+            return
+        _meta_set(conn, project, _ACK_KEY, newest)
+        print(f"review · project={project}\n  ✓ dismissed: the log up to {newest[:16]} is marked "
+              "reviewed; only decisions logged after it will be flagged.")
+        return
     print(f"review · project={project}")
     if not total_log:
         print("  no transcript log yet - nothing to check. "
@@ -3502,15 +3575,15 @@ def cmd_review(conn, a) -> None:
     # last capture so a decision buried under a long verification tail is still in scope. A flat
     # last-k window here was half of why the status bar and `review` disagreed - the bar could count a
     # turn `review` never looked at (#747).
-    floor = _capture_floor(conn, project)
+    floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     scanned = conn.execute(
         "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, max(a.k, _UNCAPTURED_MAX_SCAN))).fetchall()
     rows = []
     for i, r in enumerate(scanned):
-        if _past_floor(r, floor, i, a.k):
+        if _past_floor(r, floor, i, a.k, ack):
             break
-        rows.append(r)
+        rows.append({"ts": r["ts"], "content": _strip_engrim_echo(r["content"])})
     print(f"  log: {total_log} turns (scanned last {len(rows)}) · curated: {curated} active records")
 
     # Resolve the embedder up front: it raises candidate RECALL (cue-less real decisions, #200) and
@@ -3552,6 +3625,7 @@ def cmd_review(conn, a) -> None:
     for ts, snip in uncaptured:
         print(f"  · [{ts[:16]}] {snip[:160]}")
     print("\n  capture with:  engrim add -t decision -s \"…\"   (your agent can do this for you)")
+    print("  nothing durable?  engrim review --dismiss   (marks these reviewed so the nudge clears)")
     if _is_strict(a):
         sys.stderr.write(
             f"[engrim] {len(uncaptured)} uncaptured decision(s) detected in {project} - "
@@ -4075,6 +4149,9 @@ def build_parser() -> argparse.ArgumentParser:
     prv.add_argument("-k", type=int, default=_CAPTURE_SCAN,
                      help=f"lean recent window of log turns to scan (default {_CAPTURE_SCAN}); the scan "
                           "always extends back to the last capture on top of this")
+    prv.add_argument("--dismiss", action="store_true",
+                     help="mark everything logged so far as reviewed (nothing worth curating), so the "
+                          "auto-curate nudge and status bar count clear without a junk record")
     prv.add_argument("--strict", "--gate", dest="strict", action="store_true",
                      help="gate mode: exit with code 2 if uncaptured decisions detected (blocks clear/stop)")
     prv.set_defaults(func=cmd_review)

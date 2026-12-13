@@ -24,7 +24,7 @@ from engrim import __version__
 from engrim.cli import (
     TYPES, GLOBAL_PROJECT, ORIGIN_AGENTS, add_memory, _resolve_project,
     _minder_rows, _recall_rows, _boot_pack, _scopes, _in_clause,
-    _capture_floor, _past_floor, _decision_snippet, _looks_like_narration,
+    _capture_floor, _past_floor, _review_ack, _strip_engrim_echo, _decision_snippet, _looks_like_narration,
     _semantic_decision_snippet, _is_captured, _resolve_embedder,
     _DECISION_CUES, _DECISION_EXEMPLARS, _UNCAPTURED_MAX_SCAN,
 )
@@ -240,15 +240,15 @@ def _tool_review(conn, args: dict) -> str:
             "message": "no transcript log yet - insufficient evidence to assess whether it is safe to clear.",
         }, indent=2)
 
-    floor = _capture_floor(conn, project)
+    floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     scanned = conn.execute(
         "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     rows = []
     for i, r in enumerate(scanned):
-        if _past_floor(r, floor, i, 40):
+        if _past_floor(r, floor, i, 40, ack):
             break
-        rows.append(r)
+        rows.append({"ts": r["ts"], "content": _strip_engrim_echo(r["content"])})
 
     fn, _name = _resolve_embedder()
     exemplar_vecs = [fn(e) for e in _DECISION_EXEMPLARS] if fn else []
