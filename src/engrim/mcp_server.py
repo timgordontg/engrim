@@ -22,7 +22,7 @@ import sys
 
 from engrim import __version__
 from engrim.cli import (
-    TYPES, GLOBAL_PROJECT, ORIGIN_AGENTS, add_memory, _resolve_project,
+    TYPES, GLOBAL_PROJECT, ORIGIN_AGENTS, add_memory, find_duplicate, _resolve_project,
     _minder_rows, _recall_rows, _boot_pack, _scopes, _in_clause,
     _capture_floor, _past_floor, _review_ack, _strip_engrim_echo, _decision_snippet, _looks_like_narration,
     _semantic_decision_snippet, _is_captured, _resolve_embedder,
@@ -123,14 +123,19 @@ TOOLS = [
                     "enum": list(ORIGIN_AGENTS),
                     "description": "Origin agent identifier for provenance tracking.",
                 },
+                "force": {"type": "boolean", "default": False,
+                          "description": "Add even if an active record in this project has the same or near-same summary."},
             },
             "required": ["type", "summary"],
         },
         "outputSchema": {
             "type": "object",
-            "description": "Confirmation identifying the stored record.",
+            "description": ("Confirmation identifying the stored record. If an active record in the project already "
+                            "has the same or near-same summary, nothing is inserted and 'duplicate_of' (= 'id') names it."),
             "properties": {
                 "id": {"type": "integer"},
+                "duplicate_of": {"type": "integer"},
+                "message": {"type": "string"},
                 "type": {"type": "string"},
                 "project": {"type": "string"},
                 "summary": {"type": "string"},
@@ -211,6 +216,18 @@ def _tool_add(conn, args: dict, client_agent: str | None = None) -> str:
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
     origin_agent = args.get("origin_agent") or client_agent or "cursor"
+    if not args.get("force"):
+        dup = find_duplicate(conn, project, summary)
+        if dup is not None:
+            return json.dumps({
+                "id": dup,
+                "duplicate_of": dup,
+                "type": type_,
+                "project": project,
+                "summary": summary,
+                "origin_agent": origin_agent,
+                "message": f"duplicate of #{dup} (use force=true to add anyway)",
+            })
     new_id = add_memory(conn, project=project, type=type_, summary=summary,
                         detail=args.get("detail"), tags=list(tags),
                         origin_agent=origin_agent)
@@ -242,13 +259,13 @@ def _tool_review(conn, args: dict) -> str:
 
     floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     scanned = conn.execute(
-        "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
+        "SELECT ts, role, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     rows = []
     for i, r in enumerate(scanned):
         if _past_floor(r, floor, i, 40, ack):
             break
-        rows.append({"ts": r["ts"], "content": _strip_engrim_echo(r["content"])})
+        rows.append({"ts": r["ts"], "role": r["role"], "content": _strip_engrim_echo(r["content"])})
 
     fn, _name = _resolve_embedder()
     exemplar_vecs = [fn(e) for e in _DECISION_EXEMPLARS] if fn else []
@@ -257,11 +274,11 @@ def _tool_review(conn, args: dict) -> str:
     for r in rows:
         snip = None
         if any(cue in (r["content"] or "").lower() for cue in _DECISION_CUES):
-            snip = _decision_snippet(r["content"])
+            snip = _decision_snippet(r["content"], role=r["role"])
             if _looks_like_narration(snip):
                 snip = None
         if snip is None and fn:
-            snip = _semantic_decision_snippet(r["content"], fn, exemplar_vecs)
+            snip = _semantic_decision_snippet(r["content"], fn, exemplar_vecs, role=r["role"])
         if not snip:
             continue
         key = snip.lower()[:80]

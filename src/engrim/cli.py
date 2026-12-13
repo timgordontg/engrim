@@ -371,6 +371,48 @@ def add_memory(conn, *, project, type, summary, detail=None, status="active",
     return cur.lastrowid
 
 
+DUP_JACCARD = 0.9
+_DUP_NEGATIONS = frozenset(
+    "not no never none nor without avoid stop cannot dont don doesn didn isn aren wasn weren "
+    "won wouldn shouldn mustn t".split())
+
+
+def _dup_tokens(text: str) -> list[str]:
+    """Lowercased word tokens; punctuation and whitespace runs are dropped."""
+    return re.findall(r"\w+", (text or "").lower(), flags=re.UNICODE)
+
+
+def find_duplicate(conn, project, summary):
+    """Id of an ACTIVE record in exactly `project` whose summary duplicates `summary`, else None.
+
+    Duplicate = equal after normalization (lowercase, punctuation/whitespace collapsed), or a
+    near match with token-set Jaccard >= DUP_JACCARD whose shared tokens also appear in the
+    same order (so reorderings like '12-11' vs '11-12' or 'tabs over spaces' vs 'spaces over
+    tabs' are NOT duplicates). Deterministic, no embeddings."""
+    toks = _dup_tokens(summary)
+    norm, tset = " ".join(toks), set(toks)
+    if not tset:
+        return None
+    for r in conn.execute(
+            "SELECT id, summary FROM memories WHERE project=? AND status='active' ORDER BY id",
+            (project,)):
+        other = _dup_tokens(r["summary"])
+        if " ".join(other) == norm:
+            return r["id"]
+        oset = set(other)
+        shared = tset & oset
+        # A negation word on only one side reverses the meaning ("Use X" vs "Never use X").
+        if (tset ^ oset) & _DUP_NEGATIONS:
+            continue
+        # A differing date/number token is a different fact ("2026-12-13" vs "2026-12-14").
+        if any(any(c.isdigit() for c in t) for t in tset ^ oset):
+            continue
+        if (oset and len(shared) / len(tset | oset) >= DUP_JACCARD
+                and [t for t in toks if t in shared] == [t for t in other if t in shared]):
+            return r["id"]
+    return None
+
+
 def cmd_add(conn, a) -> None:
     if a.type not in TYPES:
         sys.exit(f"--type must be one of {TYPES}")
@@ -378,6 +420,11 @@ def cmd_add(conn, a) -> None:
         sys.exit("--summary cannot be empty")
     # --global writes to the user-layer that loads in every project; otherwise scope to the cwd's project.
     project = GLOBAL_PROJECT if getattr(a, "globl", False) else _resolve_project(a.project)
+    if not getattr(a, "force", False):
+        dup = find_duplicate(conn, project, a.summary)
+        if dup is not None:
+            print(f"duplicate of #{dup} (use --force to add anyway)")
+            return
     origin_agent = getattr(a, "origin_agent", None) or os.environ.get("ENGRIM_ORIGIN_AGENT") or "cli"
     new_id = add_memory(conn, project=project, type=a.type, summary=a.summary,
                         detail=a.detail, status=a.status,
@@ -1003,7 +1050,7 @@ def _recent_tail(conn, project, scan=_TAIL_SCAN, max_items=_TAIL_MAX_ITEMS, budg
     Reuses review's detector; dedups against curated memory lexically so the boot stays fast."""
     floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     rows = conn.execute(
-        "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
+        "SELECT ts, role, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     tail_cues = _DECISION_CUES + _OPENTASK_CUES   # continuity: surface open loops, not just decisions
     seen, out, used = set(), [], 0
@@ -1013,7 +1060,7 @@ def _recent_tail(conn, project, scan=_TAIL_SCAN, max_items=_TAIL_MAX_ITEMS, budg
         content = _strip_engrim_echo(r["content"])
         if not any(cue in content.lower() for cue in tail_cues):
             continue
-        snip = _decision_snippet(content, tail_cues)
+        snip = _decision_snippet(content, tail_cues, r["role"])
         key = snip.lower()[:80]
         if not snip or key in seen or _looks_like_narration(snip):
             continue
@@ -1066,7 +1113,7 @@ def _uncaptured_count(conn, project, scan=_CAPTURE_SCAN, cap=9):
         state = None
     try:
         floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
-        rows = conn.execute("SELECT ts, content FROM log WHERE project=? ORDER BY ts DESC LIMIT ?",
+        rows = conn.execute("SELECT ts, role, content FROM log WHERE project=? ORDER BY ts DESC LIMIT ?",
                             (project, _UNCAPTURED_MAX_SCAN)).fetchall()
     except Exception:
         return 0
@@ -1077,7 +1124,7 @@ def _uncaptured_count(conn, project, scan=_CAPTURE_SCAN, cap=9):
         content = _strip_engrim_echo(r["content"])
         if not any(cue in content.lower() for cue in _DECISION_CUES):
             continue
-        snip = _decision_snippet(content)
+        snip = _decision_snippet(content, role=r["role"])
         key = snip.lower()[:80]
         if not snip or key in seen or _looks_like_narration(snip):
             continue
@@ -3384,14 +3431,45 @@ def _capture_candidate_allowed(snippet, summary, detail):
     )
 
 
-def _decision_snippet(text, cues=_DECISION_CUES):
+# Pasted instruction/template content is not a decision anyone made: a planner template or a
+# STEERING file pasted into a prompt is a long run of bullet/heading lines, and its cue words ("instead
+# of", "go with") used to surface as "uncaptured decisions". Placeholder syntax (<key>, <...>) marks a
+# template line outright. Deterministic and line-based so a real decision typed around the paste survives.
+_STRUCTURED_LINE = re.compile(r"^\s*(?:[-*•+]\s|\d+[.)]\s|#{1,6}\s|>\s?|\|)")
+# A placeholder stands alone (`<key>`, `"<concrete step>"`, `<...>`): not glued to a preceding word, so
+# generics like Optional<String> / List<int> are not templates; common HTML tags are not either.
+_PLACEHOLDER = re.compile(
+    r"(?<![\w<])<(?!/?(?:a|b|i|p|br|hr|em|li|ol|ul|tr|td|th|h[1-6]|div|span|code|pre|img|html|head|body"
+    r"|table|form|input|button|script|style|strong|section|header|footer|nav|main)>)"
+    r"(?:\.\.\.|…|[A-Za-z_][\w-]*(?:[ /][\w-]+)*)>(?!\w)")
+_DOC_MIN_LINES = 6        # a pasted document is long...
+_DOC_STRUCTURED_FRAC = 0.5  # ...and mostly bullets/headings
+
+
+def _strip_pasted_doc(text, role=None):
+    """`text` minus template/pasted-document lines (see _STRUCTURED_LINE / _PLACEHOLDER). For a USER
+    turn that reads as a pasted document, only the prose preface typed before the document starts is
+    kept. Agent turns are exempt from the document rule: a bulleted wrap-up is where agents state the
+    decisions they made, so it must stay reviewable. `role=None` (unknown) is treated as a user turn."""
+    lines = [ln for ln in (text or "").replace("\r", "").split("\n") if ln.strip()]
+    lines = [ln for ln in lines if not _PLACEHOLDER.search(ln)]
+    structured = [bool(_STRUCTURED_LINE.match(ln)) for ln in lines]
+    if (role in (None, "user") and len(lines) >= _DOC_MIN_LINES
+            and sum(structured) / len(lines) >= _DOC_STRUCTURED_FRAC):
+        lines = lines[:structured.index(True)]
+    return "\n".join(lines)
+
+
+def _decision_snippet(text, cues=_DECISION_CUES, role=None):
     """Tighten a turn down to the sentence that carried the cue (decisions by default; the recency
     tail passes the wider decision+open-task set so it can quote the open loop it matched)."""
-    flat = (text or "").replace("\n", " ")
+    kept = _strip_pasted_doc(text, role)
+    stripped = kept != "\n".join(ln for ln in (text or "").replace("\r", "").split("\n") if ln.strip())
+    flat = kept.replace("\n", " ")
     for s in re.split(r"(?<=[.!?])\s+", flat):
         if any(cue in s.lower() for cue in cues):
             return s.strip()
-    return flat.strip()
+    return "" if stripped else flat.strip()   # the cue lived only in pasted/template lines
 
 
 def _looks_like_narration(snippet):
@@ -3406,13 +3484,13 @@ def _looks_like_narration(snippet):
     return any(m in s.lower() for m in _NARRATION_MARKERS)
 
 
-def _semantic_decision_snippet(content, fn, exemplar_vecs):
+def _semantic_decision_snippet(content, fn, exemplar_vecs, role=None):
     """For SEMANTIC candidate recall in `review`: the sentence in `content` that reads most like a
     decision (vs the exemplars), if it clears the floor. Catches real decisions that carry no cue
     word (#200). Returns the snippet or None. Skips narration and tiny fragments."""
     if not fn or not exemplar_vecs:
         return None
-    flat = (content or "").replace("\n", " ")
+    flat = _strip_pasted_doc(content, role).replace("\n", " ")
     best_s, best_score = None, 0.0
     for s in re.split(r"(?<=[.!?])\s+", flat):
         s = s.strip()
@@ -3515,7 +3593,7 @@ def _is_captured(conn, project, snippet, fn=_UNSET):
     never pays for a model load. Only a snippet that lexical would NAG about escalates to the embedder
     - cost lands exactly where it buys precision. Pass `fn` if you've already resolved an embedder;
     pass None to force pure-lexical."""
-    if _lexical_overlap_captured(conn, project, snippet):
+    if _lexical_overlap_captured(conn, project, snippet) or _record_holds_snippet(conn, project, snippet):
         return True
     # Consult the verdict cache BEFORE resolving an embedder - resolving is what costs ~1s, so a
     # lookup after it would save nothing.
@@ -3548,6 +3626,60 @@ def _lexical_overlap_captured(conn, project, snippet):
     return False
 
 
+_HOLD_STOPWORDS = frozenset("the and for with that this from into our are was were will its".split())
+_HOLD_CONTRAST = re.compile(r" (?:instead of|rather than|in favou?r of|replac\w*|switch\w*|migrat\w*|"
+                            r"mov(?:e|ed|ing) (?:off|away from)|drop\w*|no longer|ditch\w*|over) ")
+
+
+def _hold_norm(text):
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").casefold()))
+
+
+def _record_holds_snippet(conn, project, snippet):
+    """Record-side lexical tier: is the decision already HELD by an active record? The snippet-side
+    check above misses a decision quoted inside a wordy turn (most of the turn's words are framing, not
+    the record's), so it was re-flagged though memory held it. Matches when the normalized summary (or
+    detail) appears in the snippet, or nearly all of the summary's content words do. Same negation guard."""
+    norm = _hold_norm(snippet)
+    toks = set(norm.split()) - _HOLD_STOPWORDS
+    if not toks:
+        return False
+    contrastive = bool(_HOLD_CONTRAST.search(f" {norm} "))
+    for r in conn.execute(
+            "SELECT summary, detail FROM memories WHERE project = ? AND status = 'active'",
+            (project,)).fetchall():
+        summary, detail = r["summary"] or "", r["detail"] or ""
+        if not _capture_candidate_allowed(snippet, summary, detail):
+            continue
+        for field in (summary, detail):
+            fnorm = _hold_norm(field)
+            if len(fnorm) >= 12 and (fnorm == norm or f" {fnorm} " in f" {norm} "):
+                return True
+        # Bag-of-words cannot see which side of a switch a word is on: "use Postgres ... instead of
+        # Redis" contains every word of "Use Redis for the queue". A contrastive snippet must match a
+        # field as a phrase (above); a missed capture only prompts review, a false one hides a reversal.
+        if contrastive:
+            continue
+        # Words must also appear in the summary's ORDER: "use Kafka for the queue and keep Postgres"
+        # holds every word of "Use Postgres for the queue" but not their sequence.
+        st = list(dict.fromkeys(t for t in _hold_norm(summary).split()
+                                if len(t) >= 3 and t not in _HOLD_STOPWORDS))
+        if len(st) >= 3 and _lcs_len(st, norm.split()) / len(st) >= 0.8:
+            return True
+    return False
+
+
+def _lcs_len(a, b):
+    """Length of the longest common subsequence of token lists `a` and `b`."""
+    prev = [0] * (len(b) + 1)
+    for x in a:
+        cur = [0]
+        for j, y in enumerate(b):
+            cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))
+        prev = cur
+    return prev[-1]
+
+
 def cmd_review(conn, a) -> None:
     """Coverage check before a /clear: surface recent decisions from the transcript log that don't
     appear to be in curated memory yet, so nothing important is lost when you clear. Heuristic and
@@ -3577,13 +3709,13 @@ def cmd_review(conn, a) -> None:
     # turn `review` never looked at (#747).
     floor, ack = _capture_floor(conn, project), _review_ack(conn, project)
     scanned = conn.execute(
-        "SELECT ts, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
+        "SELECT ts, role, content FROM log WHERE project = ? ORDER BY ts DESC LIMIT ?",
         (project, max(a.k, _UNCAPTURED_MAX_SCAN))).fetchall()
     rows = []
     for i, r in enumerate(scanned):
         if _past_floor(r, floor, i, a.k, ack):
             break
-        rows.append({"ts": r["ts"], "content": _strip_engrim_echo(r["content"])})
+        rows.append({"ts": r["ts"], "role": r["role"], "content": _strip_engrim_echo(r["content"])})
     print(f"  log: {total_log} turns (scanned last {len(rows)}) · curated: {curated} active records")
 
     # Resolve the embedder up front: it raises candidate RECALL (cue-less real decisions, #200) and
@@ -3595,11 +3727,11 @@ def cmd_review(conn, a) -> None:
     for r in rows:
         snip = None
         if any(cue in (r["content"] or "").lower() for cue in _DECISION_CUES):
-            snip = _decision_snippet(r["content"])
+            snip = _decision_snippet(r["content"], role=r["role"])
             if _looks_like_narration(snip):          # agent's own process chatter, not a decision (#197)
                 snip = None
         if snip is None and fn:                      # no cue word - does it READ like a decision? (#200)
-            snip = _semantic_decision_snippet(r["content"], fn, exemplar_vecs)
+            snip = _semantic_decision_snippet(r["content"], fn, exemplar_vecs, r["role"])
         if not snip:
             continue
         key = snip.lower()[:80]
@@ -3942,7 +4074,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="SQLite store path (or set $ENGRIM_DB)")
     sub = p.add_subparsers(dest="cmd")
 
-    pa = sub.add_parser("add")
+    pa = sub.add_parser("add", help="save a record (skips duplicates of an active record; --force to add anyway)")
     pa.add_argument("-p", "--project", default="auto")
     pa.add_argument("-g", "--global", dest="globl", action="store_true",
                     help="write to the global user-layer that co-loads in EVERY project "
@@ -3957,6 +4089,8 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--origin-agent", "--agent", dest="origin_agent",
                     choices=ORIGIN_AGENTS,
                     help="Origin agent for provenance tracking (default: cli)")
+    pa.add_argument("--force", action="store_true",
+                    help="add even if an active record in this project has the same/near-same summary")
     pa.set_defaults(func=cmd_add)
 
     pr = sub.add_parser("recall")
