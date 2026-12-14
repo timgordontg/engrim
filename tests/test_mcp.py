@@ -235,3 +235,19 @@ def test_context_declares_result_size_hint():
     ctx = next(t for t in TOOLS if t["name"] == "engrim_context")
     size = ctx["_meta"]["anthropic/maxResultSizeChars"]
     assert isinstance(size, int) and 0 < size <= 500_000
+
+
+@pytest.mark.parametrize(("client", "expected"), [("audit", "mcp"), ("Windsurf", "windsurf")])
+def test_unknown_mcp_client_is_not_labelled_cursor(tmp_path, client, expected):
+    db = str(tmp_path / "m.db")
+    conn = connect(db)
+    _run(conn, [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "clientInfo": {"name": client, "version": "1"}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "engrim_add",
+            "arguments": {"type": "fact", "summary": "written by some client", "project": "/proj"}}},
+    ])
+    stored = sqlite3.connect(db).execute(
+        "SELECT origin_agent FROM memories WHERE summary = ?", ("written by some client",)).fetchone()
+    assert stored == (expected,)

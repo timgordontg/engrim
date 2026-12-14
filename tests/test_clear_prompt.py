@@ -202,11 +202,15 @@ def test_setup_keeps_stop_hook_stdout(tmp_path, monkeypatch, capsys):
 
 
 def test_setup_upgrades_old_stop_hook(tmp_path, monkeypatch, capsys):
-    old = "/x/engrim log --hook >/dev/null 2>&1 || engrim log --hook >/dev/null 2>&1 || true"
+    exe = tmp_path / "bin" / "engrim"          # a binary that exists, so only the old form is wrong
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    old = f"{exe} log --hook >/dev/null 2>&1 || engrim log --hook >/dev/null 2>&1 || true"
     other = "my-own-script >/dev/null 2>&1"
     settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": old},
                                               {"type": "command", "command": other}]}]}}
     cmds = _stop_cmds(_setup_claude(tmp_path, monkeypatch, settings))
-    assert cmds == ["/x/engrim log --hook 2>/dev/null || engrim log --hook 2>/dev/null || true",
-                    other]
+    assert len(cmds) == 2 and cmds[1] == other
+    assert "log --hook 2>/dev/null ||" in cmds[0] and "2>&1" not in cmds[0]
     assert "updated Stop hook" in capsys.readouterr().out

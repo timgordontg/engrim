@@ -89,6 +89,8 @@ def _agent_display(agent: str | None) -> str:
         "copilot": "Copilot CLI",
         "cli": "CLI",
         "user": "User",
+        "windsurf": "Windsurf",
+        "mcp": "MCP client",
     }
     return m.get(agent.lower(), agent.title())
 
@@ -1461,6 +1463,32 @@ def _hook_bin(path: str) -> str:
     return '"' + clean.replace("\\", "/") + '"'
 
 
+def _cmd_bin_ok(cmd_str: str):
+    """(ok, reason) for the program a hook command starts: its first word, quoted or not. Used by
+    doctor to report a broken hook and by setup to replace one, so the two always agree."""
+    cmd_str = cmd_str.strip()
+    target = ""
+    if cmd_str.startswith('"'):
+        end = cmd_str.find('"', 1)
+        target = cmd_str[1:end] if end != -1 else cmd_str.strip('"')
+    else:
+        target = cmd_str.split()[0] if cmd_str else ""
+
+    target = target.replace("\\", "/")
+    if sys.platform != "win32" and (len(target) > 1 and target[1] == ":" or "\\" in cmd_str):
+        return False, f"Windows path on POSIX host ({target})"
+    if sys.platform == "win32" and target.startswith("/") and not target.startswith("//"):
+        return False, f"POSIX path on Windows host ({target})"
+
+    if os.path.isabs(target) and not os.path.exists(target):
+        return False, f"Executable not found on disk: {target}"
+
+    if not os.path.isabs(target) and not shutil.which(target):
+        return False, f"Command '{target}' not found on PATH"
+
+    return True, "ok"
+
+
 def _verify_hook_bin(engrim_bin: str):
     """Actually run the wired binary the way Claude Code will. Returns None if it works, else why not.
 
@@ -1693,19 +1721,28 @@ def _setup_claude(conn, a, engrim_bin: str, dry_run: bool = False) -> None:
     changed = False
     for event, (cmd, marker) in wired.items():
         groups = hooks.setdefault(event, [])
-        if event == "Stop":
-            # Upgrade: older setups wrote `log --hook >/dev/null 2>&1`, which throws away the
-            # "safe to /clear" line. Rewrite only that exact engrim-written form; a hand-edited Stop
-            # hook is left alone.
-            for grp in groups:
-                for h in grp.get("hooks", []):
-                    c = h.get("command", "")
-                    if _cmd_has(c, marker) and "log --hook >/dev/null 2>&1" in c:
-                        h["command"] = c.replace("log --hook >/dev/null 2>&1",
-                                                 "log --hook 2>/dev/null")
-                        changed = True
-                        print(f"✓ updated Stop hook so engrim can say when it's safe to /clear\n"
-                              f"    {h['command']}")
+        for grp in groups:
+            for h in grp.get("hooks", []):
+                c = h.get("command", "")
+                if not _cmd_has(c, marker) or c == cmd:
+                    continue
+                why = None
+                if not _cmd_bin_ok(c)[0] and _cmd_bin_ok(cmd)[0]:
+                    # The program it starts is gone (moved venv, reinstall): doctor reports this
+                    # hook as broken, so `doctor --fix`, which calls this, has to rewrite it -
+                    # but only with a command that does run, never one broken path for another.
+                    why = "its engrim path no longer runs"
+                elif event == "Stop" and _is_strict(a) and "--strict" not in c:
+                    # `setup --strict` on an existing install. Never the reverse: a plain re-run
+                    # (or `doctor --fix`) must not quietly turn off a gate someone chose.
+                    why = "strict gate mode requested"
+                elif event == "Stop" and "log --hook >/dev/null 2>&1" in c:
+                    # Older setups threw away stdout, which carries the "safe to /clear" line.
+                    why = "so engrim can say when it's safe to /clear"
+                if why:
+                    h["command"] = cmd
+                    changed = True
+                    print(f"✓ updated {event} hook ({why})\n    {cmd}")
         present = any(_cmd_has(h.get("command", ""), marker)
                       for grp in groups for h in grp.get("hooks", []))
         if present:
@@ -1716,7 +1753,12 @@ def _setup_claude(conn, a, engrim_bin: str, dry_run: bool = False) -> None:
             print(f"✓ wired {event} hook\n    {cmd}")
 
     sl, sl_cmd = settings.get("statusLine"), f"{engrim_bin} statusline"
-    if isinstance(sl, dict) and _cmd_has(sl.get("command") or "", "engrim"):
+    if (isinstance(sl, dict) and _cmd_has(sl.get("command") or "", "engrim")
+            and not _cmd_bin_ok(sl.get("command") or "")[0] and _cmd_bin_ok(sl_cmd)[0]):
+        sl["command"] = sl_cmd
+        changed = True
+        print(f"✓ updated status line (its engrim path no longer runs)\n    {sl_cmd}")
+    elif isinstance(sl, dict) and _cmd_has(sl.get("command") or "", "engrim"):
         print("✓ status line already shows engrim")
     elif sl:
         print(f"• a status line is already configured - leaving it. To show engrim, set its command to: {sl_cmd}")
@@ -2140,28 +2182,7 @@ def cmd_doctor(conn, a) -> None:
         report["warnings"].append("Semantic recall engine is not active (model2vec not loaded or ENGRIM_EMBED=off)")
 
     # Helper to check if a command path is cross-OS or broken
-    def check_cmd_bin(cmd_str: str):
-        cmd_str = cmd_str.strip()
-        target = ""
-        if cmd_str.startswith('"'):
-            end = cmd_str.find('"', 1)
-            target = cmd_str[1:end] if end != -1 else cmd_str.strip('"')
-        else:
-            target = cmd_str.split()[0] if cmd_str else ""
-
-        target = target.replace("\\", "/")
-        if sys.platform != "win32" and (len(target) > 1 and target[1] == ":" or "\\" in cmd_str):
-            return False, f"Windows path on POSIX host ({target})"
-        if sys.platform == "win32" and target.startswith("/") and not target.startswith("//"):
-            return False, f"POSIX path on Windows host ({target})"
-
-        if os.path.isabs(target) and not os.path.exists(target):
-            return False, f"Executable not found on disk: {target}"
-
-        if not os.path.isabs(target) and not shutil.which(target):
-            return False, f"Command '{target}' not found on PATH"
-
-        return True, "ok"
+    check_cmd_bin = _cmd_bin_ok
 
     # 3. Environments Checks
     # 3a. Antigravity (~/.gemini)
@@ -2488,6 +2509,18 @@ def cmd_doctor(conn, a) -> None:
                 apply_repairs()
         else:
             apply_repairs()
+        # Don't take the repair's word for it: check again, and report what is still broken.
+        recheck = argparse.Namespace(**{**vars(a), "fix": False, "json": True})
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                cmd_doctor(conn, recheck)
+        except SystemExit:
+            pass
+        try:
+            report["issues"] = json.loads(buf.getvalue())["issues"]
+        except Exception:
+            pass
 
     if as_json:
         print(json.dumps(report, indent=2))
@@ -2613,7 +2646,7 @@ def cmd_doctor(conn, a) -> None:
         print("=" * 80)
         print("Action Required: Update Engrim if needed, then complete a compatible Copilot turn.")
         sys.exit(1)
-    if report["fixes"]:
+    if report["fixes"] and not report["issues"]:
         print("REPAIRS APPLIED:")
         for fix in report["fixes"]:
             print(f"  ✓ {fix}")
@@ -2624,9 +2657,11 @@ def cmd_doctor(conn, a) -> None:
         for iss in report["issues"]:
             print(f"  ✖ {iss}")
         print("=" * 80)
-        print("Action Required: Run 'engrim doctor --fix' or 'engrim setup' to resolve.")
-        if not do_fix:
-            sys.exit(1)
+        if do_fix:
+            print("Repairs were attempted, but these issues remain. Fix them by hand, then re-run doctor.")
+        else:
+            print("Action Required: Run 'engrim doctor --fix' or 'engrim setup' to resolve.")
+        sys.exit(1)
     else:
         print("Result: All systems healthy. Zero issues detected across all agent hosts.")
     print("=" * 80)

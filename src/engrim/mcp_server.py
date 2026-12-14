@@ -215,7 +215,8 @@ def _tool_add(conn, args: dict, client_agent: str | None = None) -> str:
     tags = args.get("tags") or []
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
-    origin_agent = args.get("origin_agent") or client_agent or "cursor"
+    # An MCP client engrim doesn't recognise is labelled neutrally, not as Cursor.
+    origin_agent = args.get("origin_agent") or client_agent or "mcp"
     if not args.get("force"):
         dup = find_duplicate(conn, project, summary)
         if dup is not None:
@@ -358,6 +359,8 @@ def serve(conn, inp=None, out=None) -> None:
                 detected_client = "opencode"
             elif "copilot" in cname:       # Copilot CLI identifies as "copilot-cli"
                 detected_client = "copilot"
+            elif "windsurf" in cname:
+                detected_client = "windsurf"
 
             client_ver = (msg.get("params") or {}).get("protocolVersion") or DEFAULT_PROTOCOL_VERSION
             _ok(rid, {
