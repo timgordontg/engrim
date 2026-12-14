@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from engrim import cli
 from engrim.cli import CLEAR_PROMPT_TURNS, main
 
 PROJECT = "/test/clearproj"
@@ -179,6 +180,8 @@ def _setup_claude(tmp_path, monkeypatch, settings):
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    # setup shells out to the real engrim launcher, which a temp HOME breaks
+    monkeypatch.setattr(cli, "_verify_hook_bin", lambda _bin: None)
     path = home / ".claude" / "settings.json"
     if settings is not None:
         path.write_text(json.dumps(settings), encoding="utf-8")
