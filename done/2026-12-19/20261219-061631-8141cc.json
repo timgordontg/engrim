@@ -1,0 +1,27 @@
+{
+ "run_id": "20261219-061631-8141cc",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim open-source quality; Tim cares about bugs). In ~/engrim on a new branch from main: remove the duplicated 8+\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/test_agy_adapter.py",
+  "tests/test_backfill_embeddings.py"
+ ],
+ "pr": null,
+ "started_at": 1797679003.1239731,
+ "finished_at": 1797679330.9627326,
+ "offered": true,
+ "crossed": [],
+ "status": "verified",
+ "detail": "tests passed",
+ "author": "Claude",
+ "approved_by": [],
+ "fixed_for": [],
+ "blind_first": null,
+ "blind_final": null,
+ "issues": [],
+ "seconds": 339.7,
+ "tokens": 386992,
+ "cost_usd": 0.0,
+ "ai_credits": 0.0
+}
