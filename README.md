@@ -206,7 +206,6 @@ engrim setup --claude
 - Wires `SessionStart`, `SessionEnd`, `Stop`, and `UserPromptSubmit` hooks in `~/.claude/settings.json`.
 - Configures live ambient status line in Claude Code's status bar.
 - Appends memory usage notes to `~/.claude/CLAUDE.md`.
-- In a long session, the Stop hook shows one line, once per session, after it saves a turn: `checkpoint saved (70 turns) · safe to /clear`. It appears only when nothing is left to capture, and engrim never clears for you. A turn is one prompt you typed. Set the count with `ENGRIM_CLEAR_PROMPT_TURNS` (default 70; `0` turns it off). Re-running `engrim setup --claude` updates older installs whose Stop hook discarded this line.
 
 #### ⚡ Cursor & Windsurf
 ```bash
@@ -378,7 +377,7 @@ engrim serve --mcp
 
 1. **Capture as you work**: Whenever a major decision or architectural constraint is established, save it to memory. Connected agents do this automatically via `engrim_add`, or you can run `engrim add`.
 2. **Use `resume-pointer`**: Before ending a session or clearing, add a record tagged `resume-pointer` describing the immediate next task. The newest pointer is pinned under `[▶ RESUME HERE]` at the top of the next session's boot pack. When that work is done, `engrim retire` marks the pointer `done` so finished tasks never lead later packs.
-3. **Verify with `engrim review`**: Check that all recent decisions are captured before clearing. In Claude Code, a long session also tells you once when it's safe (see the Claude Code setup above).
+3. **Verify with `engrim review`**: Check that all recent decisions are captured before clearing.
 4. **Clear freely (`/clear`)**: The session window is wiped clean. `engrim` automatically re-injects the active memory pack on the next prompt or invocation with zero context loss.
 
 ---

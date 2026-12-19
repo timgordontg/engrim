@@ -1685,8 +1685,7 @@ def _setup_claude(conn, a, engrim_bin: str, dry_run: bool = False) -> None:
     print("Wiring Claude Code environment…")
     settings_path = os.path.expanduser(getattr(a, "settings", None) or "~/.claude/settings.json")
     bin_error = _verify_hook_bin(engrim_bin)
-    # stdout stays open: it carries the one-time "safe to /clear" line (hook JSON `systemMessage`).
-    stop_cmd = f"{engrim_bin} log --hook --strict || engrim log --hook --strict" if _is_strict(a) else f"{engrim_bin} log --hook 2>/dev/null || engrim log --hook 2>/dev/null || true"
+    stop_cmd = f"{engrim_bin} log --hook --strict || engrim log --hook --strict" if _is_strict(a) else f"{engrim_bin} log --hook >/dev/null 2>&1 || engrim log --hook >/dev/null 2>&1 || true"
     wired = {
         "SessionStart": (f"{engrim_bin} hook 2>/dev/null || engrim hook 2>/dev/null || true", "engrim hook"),
         "SessionEnd":   (f"{engrim_bin} sync --claude >/dev/null 2>&1 || engrim sync --claude >/dev/null 2>&1 || true", "engrim sync"),
@@ -1736,9 +1735,6 @@ def _setup_claude(conn, a, engrim_bin: str, dry_run: bool = False) -> None:
                     # `setup --strict` on an existing install. Never the reverse: a plain re-run
                     # (or `doctor --fix`) must not quietly turn off a gate someone chose.
                     why = "strict gate mode requested"
-                elif event == "Stop" and "log --hook >/dev/null 2>&1" in c:
-                    # Older setups threw away stdout, which carries the "safe to /clear" line.
-                    why = "so engrim can say when it's safe to /clear"
                 if why:
                     h["command"] = cmd
                     changed = True
@@ -3301,56 +3297,6 @@ def _log_codex_hook(conn, payload, explicit_project="auto"):
     conn.commit()
 
 
-# One-time "safe to /clear" prompt for long sessions. A "turn" is one thing the user typed: a user
-# row with text that isn't a host-injected block (<command-name>, <system-reminder>, ...). Logged
-# rows are the wrong unit - tool calls make one prompt worth ~30 rows, so a row threshold would
-# fire in short sessions. 0 turns the prompt off. engrim only SAYS it's safe; it never clears.
-CLEAR_PROMPT_TURNS = 70
-_CLEAR_PROMPT_ENV = "ENGRIM_CLEAR_PROMPT_TURNS"
-
-
-def _clear_prompt_turns(a=None) -> int:
-    """Threshold from `--clear-prompt-turns`, else $ENGRIM_CLEAR_PROMPT_TURNS, else 70. A bad
-    value falls back to the default rather than breaking the Stop hook."""
-    flag = getattr(a, "clear_prompt_turns", None)
-    if flag is not None:
-        return max(0, flag)
-    env = os.environ.get(_CLEAR_PROMPT_ENV, "").strip()
-    if env:
-        try:
-            return max(0, int(env))
-        except ValueError:
-            pass
-    return CLEAR_PROMPT_TURNS
-
-
-def _session_user_turns(conn, project, session) -> int:
-    return conn.execute(
-        "SELECT COUNT(*) FROM log WHERE project=? AND session=? AND role='user' "
-        "AND TRIM(COALESCE(content,'')) != '' AND LTRIM(content) NOT LIKE '<%'",
-        (project, session)).fetchone()[0]
-
-
-def _clear_prompt(conn, project, session, threshold) -> str | None:
-    """The one line to show after a checkpoint, or None. Shown at most once per session, and only
-    when the clear-safe check (`_uncaptured_count`, the same one the status bar uses) finds nothing
-    left to capture - saying "safe" with decisions still uncaptured would be the false-confidence
-    failure (#143). If it's not safe yet, nothing is recorded, so a later turn can still show it."""
-    if not session or threshold <= 0:
-        return None
-    key = "clear_prompted:" + session
-    if _meta_get(conn, project, key):
-        return None
-    turns = _session_user_turns(conn, project, session)
-    if turns < threshold:
-        return None
-    if _uncaptured_count(conn, project):
-        return None
-    _meta_set(conn, project, key, _now())
-    return (f"🧠 engrim · checkpoint saved ({turns} turns) · safe to /clear: "
-            "this project's memory reloads in the next session")
-
-
 def cmd_log(conn, a) -> None:
     """Append to the raw transcript log. `--hook` reads a Stop-hook JSON from stdin and ingests the
     session's new turns; `--from-transcript PATH` ingests a file; otherwise append one -r/-c turn."""
@@ -3377,18 +3323,8 @@ def cmd_log(conn, a) -> None:
         # _payload_project (project_dir-first) keeps the whole session in one bucket and, because the
         # status line resolves the same way, keeps the bucket and the displayed count in agreement.
         project = _payload_project(payload, a.project)
-        added = _ingest_transcript(conn, project, payload.get("transcript_path"),
-                                   payload.get("session_id"), a.include_thinking)
-        # The checkpoint above just saved this turn. In a long session, say once that /clear is
-        # safe now. `systemMessage` is shown to the user, not the model. Never breaks the hook.
-        if added:
-            try:
-                msg = _clear_prompt(conn, project, payload.get("session_id"),
-                                    _clear_prompt_turns(a))
-                if msg:
-                    print(json.dumps({"systemMessage": msg}))
-            except Exception:
-                pass
+        _ingest_transcript(conn, project, payload.get("transcript_path"),
+                           payload.get("session_id"), a.include_thinking)
         if _is_strict(a):
             unc = _uncaptured_count(conn, project)
             if unc > 0:
@@ -4368,9 +4304,6 @@ def build_parser() -> argparse.ArgumentParser:
                       help="also log assistant 'thinking' blocks (off by default; large + internal)")
     plog.add_argument("--strict", "--gate", dest="strict", action="store_true",
                       help="gate mode: exit with code 2 if uncaptured decisions detected on stop")
-    plog.add_argument("--clear-prompt-turns", type=int, default=None, metavar="N",
-                      help="with --hook: once per session, after N user turns, say it's safe to "
-                           f"/clear (default {CLEAR_PROMPT_TURNS}, or ${_CLEAR_PROMPT_ENV}; 0 = off)")
     plog.set_defaults(func=cmd_log)
 
     pas = sub.add_parser("assist")
