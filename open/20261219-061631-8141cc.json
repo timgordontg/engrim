@@ -4,12 +4,23 @@
  "title": "Serves: priority 1 (engrim open-source quality; Tim cares about bugs). In ~/engrim on a new branch from main: remove the duplicated 8+\u2026",
  "files": [
   "src/engrim/cli.py",
-  "tests/test_agy_adapter.py"
+  "tests/test_agy_adapter.py",
+  "tests/test_backfill_embeddings.py"
  ],
- "symbols": {},
+ "symbols": {
+  "src/engrim/cli.py": [
+   "_backfill_embeddings",
+   "cmd_setup",
+   "cmd_embed"
+  ],
+  "tests/test_agy_adapter.py": [],
+  "tests/test_backfill_embeddings.py": [
+   "test_backfill_embeddings_skips_current_model_unless_forced"
+  ]
+ },
  "pr": null,
  "started_at": 1797679003.1239731,
- "updated_at": 1797679003.1239731,
+ "updated_at": 1797679329.6251712,
  "state": "working",
  "contracts": []
 }
