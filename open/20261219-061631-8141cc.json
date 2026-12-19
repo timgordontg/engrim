@@ -1,0 +1,15 @@
+{
+ "run_id": "20261219-061631-8141cc",
+ "who": "timgordontg",
+ "title": "Serves: priority 1 (engrim open-source quality; Tim cares about bugs). In ~/engrim on a new branch from main: remove the duplicated 8+\u2026",
+ "files": [
+  "src/engrim/cli.py",
+  "tests/test_agy_adapter.py"
+ ],
+ "symbols": {},
+ "pr": null,
+ "started_at": 1797679003.1239731,
+ "updated_at": 1797679003.1239731,
+ "state": "working",
+ "contracts": []
+}
