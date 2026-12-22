@@ -1,10 +1,8 @@
-.git
-.local
-venv
-dist
-__pycache__
-*.pyc
-*.db
-*.db-wal
-*.db-shm
-.pytest_cache
+# Allowlist: the image needs only the package source and its build metadata.
+*
+!src/
+!pyproject.toml
+!README.md
+!LICENSE
+**/__pycache__
+**/*.pyc

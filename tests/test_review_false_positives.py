@@ -6,9 +6,9 @@ import pytest
 import engrim.cli as cli
 
 
-LINE_A = ('- Something only Tim can do physically (mail, sign, pay, call, log in): '
-          'cc-todo add <key> "<concrete step>" --by pm')
-LINE_B = ('- Dell work: KTLN delivers it (files via cc-deliver; tasks via the Dell agent) '
+LINE_A = ('- Anything that needs a person physically (mail, sign, pay, call, log in): '
+          'todo add <key> "<concrete step>" --by owner')
+LINE_B = ('- Remote work: the build agent delivers it (files via upload; tasks via the queue) '
           'instead of telling me what to paste.')
 
 PASTED = "\n".join([
@@ -47,15 +47,15 @@ def _review(db, capsys):
 def test_pasted_template_lines_are_not_flagged(store, capsys):
     conn, db = store
     _log(conn, "2026-12-12T11:16:00", PASTED)
-    _log(conn, "2026-12-12T11:17:00", "Steering:\n" + PASTED.replace(LINE_A + "\n", ""))
+    _log(conn, "2026-12-12T11:17:00", "Rules:\n" + PASTED.replace(LINE_A + "\n", ""))
     out = _review(db, capsys)
-    assert "Something only Tim" not in out
-    assert "Dell work" not in out
+    assert "Anything that needs a person" not in out
+    assert "Remote work" not in out
     assert "may not be" not in out
 
 
 def test_placeholder_line_is_template_even_alone():
-    assert cli._decision_snippet("Decision rule: cc-todo add <key> \"<concrete step>\"") == ""
+    assert cli._decision_snippet("Decision rule: todo add <key> \"<concrete step>\"") == ""
 
 
 def test_prose_typed_before_a_paste_survives():
@@ -70,7 +70,7 @@ def test_genuine_short_decision_is_still_flagged(store, capsys):
     out = _review(db, capsys)
     assert "1 may not be" in out
     assert GENUINE in out
-    assert "Dell work" not in out
+    assert "Remote work" not in out
 
 
 WORDY = ("OK so after a lot of back and forth benchmarking options with everyone, "

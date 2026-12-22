@@ -687,7 +687,7 @@ def test_review_window_extends_back_to_the_capture_floor(tmp_path, capsys):
     assert cli._uncaptured_count(conn, "/p", scan=2) == 1     # and the bar sees exactly the same turn
 
 
-# --- capture at the MOMENT of the decision, not at wrap time (Tim, 2026-08-11) -------------------
+# --- capture at the MOMENT of the decision, not at wrap time (2026-08-11) ------------------------
 
 def test_minder_nudges_at_two_decisions(tmp_path, capsys, monkeypatch):
     """Floor lowered 4 -> 2: a wrap-time-only habit loses exactly the long sessions worth keeping, so

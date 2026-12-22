@@ -1,10 +1,12 @@
 """Live-store evaluation of the #24 duplicate guard and the #25 review pasted-doc filter.
 
-Runs only when the user's real store exists (~/.engrim/memory.db). The store is opened READ-ONLY
+Opt-in: runs only with ENGRIM_LIVE_EVAL=1 and when the user's real store exists
+(~/.engrim/memory.db). The store is opened READ-ONLY
 (sqlite uri mode=ro) and copied with the sqlite backup API into tmp_path; every query runs against
 the copy, so the live file is never written. Assertions are on structure, not live content, so the
 suite stays green as the store changes. The raw findings land in tmp_path/report.json."""
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -17,7 +19,9 @@ import engrim.cli as cli
 LIVE = Path.home() / ".engrim" / "memory.db"
 TOP_PROJECTS, LAST_ROWS = 5, 300
 
-pytestmark = pytest.mark.skipif(not LIVE.exists(), reason="no live engrim store on this machine")
+pytestmark = pytest.mark.skipif(
+    os.environ.get("ENGRIM_LIVE_EVAL") != "1" or not LIVE.exists(),
+    reason="live-store eval is opt-in: set ENGRIM_LIVE_EVAL=1 (needs ~/.engrim/memory.db)")
 
 
 def _old_decision_snippet(text, cues=cli._DECISION_CUES):

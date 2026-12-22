@@ -125,7 +125,7 @@ def _git_root(start: str):
     /home or C:\\Users on that particular machine, and a dev box with its own marker up there tagged
     differently than a bare CI runner. A real repo above home no longer resolves and falls back to
     the raw cwd tag - coarse, but never wrong, and that case needs a marker at /home or C:\\Users."""
-    # normcase, or the home guard fails open on Windows: `C:\Users\Tim` vs `c:/users/tim` are the same
+    # normcase, or the home guard fails open on Windows: `C:\Users\Alex` vs `c:/users/alex` are the same
     # directory spelled two ways, and a missed match here is the exact collapse this guard prevents -
     # every loose project under home in ONE bucket. No-op on POSIX, where case is significant.
     home = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
@@ -973,7 +973,7 @@ _TAIL_SCAN = _CAPTURE_SCAN
 # session can accumulate uncaptured decisions. Once the backlog crosses this floor the minder nudges the
 # AGENT (not the user) to promote them.
 #
-# Floor of 2, lowered from 4 (Tim, 2026-08-11): a wrap-time-only capture habit loses exactly the
+# Floor of 2, lowered from 4 (2026-08-11): a wrap-time-only capture habit loses exactly the
 # sessions that ran long - the ones worth keeping - because a window-close or limit-expiry can't
 # curate itself. Capture wants to happen at the MOMENT of the decision. The old floor of 4 was priced
 # for a counter that cried wolf; now that the captured-check can't false-positive on a paraphrase
@@ -3451,7 +3451,7 @@ def _capture_candidate_allowed(snippet, summary, detail):
 
 
 # Pasted instruction/template content is not a decision anyone made: a planner template or a
-# STEERING file pasted into a prompt is a long run of bullet/heading lines, and its cue words ("instead
+# rules file pasted into a prompt is a long run of bullet/heading lines, and its cue words ("instead
 # of", "go with") used to surface as "uncaptured decisions". Placeholder syntax (<key>, <...>) marks a
 # template line outright. Deterministic and line-based so a real decision typed around the paste survives.
 _STRUCTURED_LINE = re.compile(r"^\s*(?:[-*•+]\s|\d+[.)]\s|#{1,6}\s|>\s?|\|)")

@@ -223,17 +223,17 @@ def test_windows_project_tags_converge_on_one_spelling(monkeypatch):
     """The tag is a dict key into your memory. The same directory arrives as `C:\\p` from getcwd()
     and `c:/p` from a hook payload; ungrouped, that is two memories for one project."""
     monkeypatch.setattr(cli.os, "name", "nt")
-    assert cli._norm_project(r"c:/Users/Tim/proj") == cli._norm_project(r"C:\Users\Tim\proj")
-    assert cli._norm_project(r"c:\Users\Tim\proj\.") == cli._norm_project(r"C:\Users\Tim\proj")
-    assert cli._norm_project(r"c:\Users\Tim\proj").startswith("C:")   # drive normalised, case kept
-    assert "Users" in cli._norm_project(r"c:\Users\Tim\proj")
+    assert cli._norm_project(r"c:/Users/Alex/proj") == cli._norm_project(r"C:\Users\Alex\proj")
+    assert cli._norm_project(r"c:\Users\Alex\proj\.") == cli._norm_project(r"C:\Users\Alex\proj")
+    assert cli._norm_project(r"c:\Users\Alex\proj").startswith("C:")   # drive normalised, case kept
+    assert "Users" in cli._norm_project(r"c:\Users\Alex\proj")
 
 
 def test_posix_project_tags_are_untouched(monkeypatch):
     """POSIX paths are already the one true spelling - normalising there would silently re-tag
     every existing record in every store in the wild."""
     monkeypatch.setattr(cli.os, "name", "posix")
-    for p in ("/home/tim/engrim", "/home/tim/engrim/.", "/Home/Tim/Engrim"):
+    for p in ("/home/alex/engrim", "/home/alex/engrim/.", "/Home/Alex/Engrim"):
         assert cli._norm_project(p) == p
 
 
