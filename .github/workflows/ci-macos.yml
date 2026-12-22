@@ -1,0 +1,48 @@
+name: CI (macOS)
+
+# Kept out of the push/PR workflow: hosted macOS runners are often unavailable, and a job that never
+# gets a runner is cancelled, which fails the whole run. Runs weekly and on demand instead.
+on:
+  schedule:
+    - cron: "17 6 * * 1"     # Mondays 06:17 UTC
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ENGRIM_EMBED: "off"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package (verifies pip install + console script)
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+      - name: Smoke-test the installed console script
+        run: |
+          engrim --help
+          engrim add -p /ci -t fact -s "ci smoke" && engrim recall -p /ci -q "ci smoke"
+      # Every one of these is piped here, exactly as Claude Code pipes them - which is the condition
+      # that made them crash on Windows while looking perfect in a terminal.
+      - name: Smoke-test the piped commands (status line, boot pack, minder)
+        run: |
+          engrim statusline -p /ci | cat
+          engrim context -p /ci | cat
+          engrim stats -p /ci | cat
+          echo '{"prompt":"what did we decide about the ci smoke record","workspace":{"project_dir":"/ci"}}' \
+            | engrim assist -p /ci | cat
+      - name: Run test suite
+        run: |
+          pip install pytest
+          pytest -q
