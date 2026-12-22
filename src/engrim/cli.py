@@ -676,6 +676,24 @@ def _embed_row(conn, mid, summary, detail, fn, name):
                  (mid, name, len(vec), _vec_blob(vec)))
 
 
+def _backfill_embeddings(conn, project, fn, name, force=False) -> int:
+    """Embed a project's active records, skipping ones already embedded with `name` unless
+    `force`. Commits and returns how many were embedded. Shared by `setup` and `embed`."""
+    rows = conn.execute(
+        "SELECT id, summary, detail FROM memories WHERE project = ? AND status = 'active'",
+        (project,)).fetchall()
+    done = 0
+    for r in rows:
+        if not force:
+            ex = conn.execute("SELECT model FROM embedding WHERE memory_id = ?", (r["id"],)).fetchone()
+            if ex and ex[0] == name:
+                continue
+        _embed_row(conn, r["id"], r["summary"], r["detail"], fn, name)
+        done += 1
+    conn.commit()
+    return done
+
+
 def _cosine(a, b):
     import math
     s = da = db = 0.0
@@ -1786,58 +1804,51 @@ def _setup_claude(conn, a, engrim_bin: str, dry_run: bool = False) -> None:
             print(f"✓ added usage note to {md_path}")
 
 
-def cmd_setup(conn, a) -> None:
-    """Universal multi-agent setup: Antigravity, Claude Code, Cursor, Codex, OpenCode, Copilot CLI."""
-    from engrim.hosts.copilot import wiring as copilot_host
-    from engrim.hosts.opencode import wiring as opencode_host
-    engrim_bin = _hook_bin(shutil.which("engrim") or "engrim")
-    dry_run = getattr(a, "dry_run", False)
-    bin_error = _verify_hook_bin(engrim_bin)
+def _resolve_target_envs(
+    a,
+    *,
+    action: str,
+    other_verb: str,
+    include_codex_mcp: bool = False,
+) -> dict[str, bool]:
+    """Resolve which agent environments `setup` / `uninstall` should act on.
 
-    explicit = bool(
-        getattr(a, "agy", False) or
-        getattr(a, "claude", False) or
-        getattr(a, "cursor", False) or
-        getattr(a, "codex", False) or
-        getattr(a, "codex_mcp", False) or
-        getattr(a, "opencode", False) or
-        getattr(a, "copilot", False) or
-        getattr(a, "all", False) or
-        getattr(a, "settings", None)
-    )
+    Uses explicit CLI flags when any are given; otherwise auto-detects installed
+    host directories and defaults to Claude Code when none exist.
+    """
+    all_hosts = bool(getattr(a, "all", False))
+    codex_mcp = include_codex_mcp and bool(getattr(a, "codex_mcp", False))
+    targets = {
+        "agy": bool(getattr(a, "agy", False) or all_hosts),
+        "claude": bool(getattr(a, "claude", False) or all_hosts or getattr(a, "settings", None)),
+        "cursor": bool(getattr(a, "cursor", False) or all_hosts),
+        "codex": bool(getattr(a, "codex", False) or codex_mcp or all_hosts),
+        "opencode": bool(getattr(a, "opencode", False) or all_hosts),
+        "copilot": bool(getattr(a, "copilot", False) or all_hosts),
+    }
 
-    wire_agy = getattr(a, "agy", False) or getattr(a, "all", False)
-    wire_claude = getattr(a, "claude", False) or getattr(a, "all", False) or bool(getattr(a, "settings", None))
-    wire_cursor = getattr(a, "cursor", False) or getattr(a, "all", False)
-    wire_codex = (getattr(a, "codex", False) or getattr(a, "codex_mcp", False)
-                  or getattr(a, "all", False))
-    wire_codex_mcp = getattr(a, "codex_mcp", False)
-    wire_opencode = getattr(a, "opencode", False) or getattr(a, "all", False)
-    wire_copilot = getattr(a, "copilot", False) or getattr(a, "all", False)
+    if not any(targets.values()):
+        from engrim.hosts.copilot import wiring as copilot_host
+        from engrim.hosts.opencode import wiring as opencode_host
 
-    if not explicit:
-        gemini_dir = os.path.expanduser("~/.gemini")
-        claude_dir = os.path.expanduser("~/.claude")
-        cursor_dir = os.path.expanduser("~/.cursor")
-        codex_dir = _codex_home()
         detected = []
-        if os.path.isdir(gemini_dir):
-            wire_agy = True
+        if os.path.isdir(os.path.expanduser("~/.gemini")):
+            targets["agy"] = True
             detected.append("Antigravity (~/.gemini)")
-        if os.path.isdir(claude_dir):
-            wire_claude = True
+        if os.path.isdir(os.path.expanduser("~/.claude")):
+            targets["claude"] = True
             detected.append("Claude Code (~/.claude)")
-        if os.path.isdir(cursor_dir):
-            wire_cursor = True
+        if os.path.isdir(os.path.expanduser("~/.cursor")):
+            targets["cursor"] = True
             detected.append("Cursor (~/.cursor)")
-        if os.path.isdir(codex_dir):
-            wire_codex = True
+        if os.path.isdir(_codex_home()):
+            targets["codex"] = True
             detected.append("Codex CLI (~/.codex)")
         if os.path.isdir(opencode_host.config_dir()):
-            wire_opencode = True
+            targets["opencode"] = True
             detected.append(f"OpenCode ({opencode_host.config_dir(pretty=True)})")
         if os.path.isdir(copilot_host.home()):
-            wire_copilot = True
+            targets["copilot"] = True
             detected.append(f"Copilot CLI ({copilot_host.home(pretty=True)})")
 
         if detected:
@@ -1845,20 +1856,36 @@ def cmd_setup(conn, a) -> None:
         else:
             print("No specific environment directories detected (~/.gemini, ~/.claude, ~/.cursor, ~/.codex, "
                   "~/.config/opencode, ~/.copilot).")
-            print("Defaulting to Claude Code setup. (Use --agy, --cursor, --codex, --opencode, --copilot, or --all to wire others).")
-            wire_claude = True
+            print(f"Defaulting to Claude Code {action}. (Use --agy, --cursor, --codex, --opencode, "
+                  f"--copilot, or --all to {other_verb} others).")
+            targets["claude"] = True
 
-    if wire_agy:
+    return targets
+
+
+def cmd_setup(conn, a) -> None:
+    """Universal multi-agent setup: Antigravity, Claude Code, Cursor, Codex, OpenCode, Copilot CLI."""
+    from engrim.hosts.copilot import wiring as copilot_host
+    from engrim.hosts.opencode import wiring as opencode_host
+    engrim_bin = _hook_bin(shutil.which("engrim") or "engrim")
+    dry_run = getattr(a, "dry_run", False)
+    bin_error = _verify_hook_bin(engrim_bin)
+    wire_codex_mcp = getattr(a, "codex_mcp", False)
+    targets = _resolve_target_envs(
+        a, action="setup", other_verb="wire", include_codex_mcp=True
+    )
+
+    if targets["agy"]:
         _setup_agy(engrim_bin, dry_run=dry_run, strict=_is_strict(a))
-    if wire_claude:
+    if targets["claude"]:
         _setup_claude(conn, a, engrim_bin, dry_run=dry_run)
-    if wire_cursor:
+    if targets["cursor"]:
         _setup_cursor(engrim_bin, dry_run=dry_run)
-    if wire_opencode:
+    if targets["opencode"]:
         opencode_host.setup(engrim_bin, dry_run=dry_run)
-    if wire_copilot:
+    if targets["copilot"]:
         copilot_host.setup(engrim_bin, dry_run=dry_run)
-    if wire_codex:
+    if targets["codex"]:
         _setup_codex(engrim_bin, dry_run=dry_run, with_mcp=wire_codex_mcp)
 
     if not dry_run and os.environ.get("ENGRIM_EMBED", "").strip().lower() not in ("0", "off", "none", "false", "no", "lexical"):
@@ -1868,17 +1895,7 @@ def cmd_setup(conn, a) -> None:
             print(f"✓ semantic recall ready ({name})")
             try:
                 proj = _resolve_project(None)
-                rows = conn.execute("SELECT id, summary, detail FROM memories "
-                                    "WHERE project = ? AND status = 'active'", (proj,)).fetchall()
-                n = 0
-                for r in rows:
-                    ex = conn.execute("SELECT model FROM embedding WHERE memory_id = ?",
-                                      (r["id"],)).fetchone()
-                    if ex and ex[0] == name:
-                        continue
-                    _embed_row(conn, r["id"], r["summary"], r["detail"], fn, name)
-                    n += 1
-                conn.commit()
+                n = _backfill_embeddings(conn, proj, fn, name)
                 if n:
                     print(f"  embedded {n} existing record(s) for {proj}")
             except Exception:
@@ -1886,16 +1903,16 @@ def cmd_setup(conn, a) -> None:
         else:
             print("• semantic recall unavailable (model2vec didn't load) - running pure-lexical for now")
 
-    if (wire_claude or wire_codex or wire_copilot) and bin_error and not dry_run:
+    if (targets["claude"] or targets["codex"] or targets["copilot"]) and bin_error and not dry_run:
         sys.stdout.flush()
         sys.exit(f"\nNOT done - the hooks are written, but `{engrim_bin} --help` fails in a shell "
                  f"({bin_error}),\nso every one of them will silently do nothing. Fix that and "
                  f"re-run `engrim setup`.")
 
-    if wire_claude and not dry_run:
+    if targets["claude"] and not dry_run:
         print("\nDone. Open a NEW Claude Code session (or run /hooks to reload) and your project "
               "memory will auto-load. Try: engrim add -t fact -s \"hello world\" ; engrim context")
-    if wire_codex and not dry_run:
+    if targets["codex"] and not dry_run:
         mcp_note = " Use /mcp to verify the Engrim server." if wire_codex_mcp else ""
         print("\nCodex hooks and AGENTS.md guidance are ready. Open Codex and use "
               f"/hooks to review and trust the hooks.{mcp_note} Start a new session to load them.")
@@ -1903,76 +1920,26 @@ def cmd_setup(conn, a) -> None:
     print("\nUniversal memory setup complete.")
 
 
-
 def cmd_uninstall(conn, a) -> None:
     """Universal multi-agent uninstall: Antigravity, Claude Code, Cursor, Codex, OpenCode, Copilot CLI."""
     from engrim.hosts.copilot import wiring as copilot_host
     from engrim.hosts.opencode import wiring as opencode_host
     dry_run = getattr(a, "dry_run", False)
-    explicit = bool(
-        getattr(a, "agy", False) or
-        getattr(a, "claude", False) or
-        getattr(a, "cursor", False) or
-        getattr(a, "codex", False) or
-        getattr(a, "opencode", False) or
-        getattr(a, "copilot", False) or
-        getattr(a, "all", False) or
-        getattr(a, "settings", None)
-    )
+    targets = _resolve_target_envs(a, action="uninstall", other_verb="specify")
 
-    wire_agy = getattr(a, "agy", False) or getattr(a, "all", False)
-    wire_claude = getattr(a, "claude", False) or getattr(a, "all", False) or bool(getattr(a, "settings", None))
-    wire_cursor = getattr(a, "cursor", False) or getattr(a, "all", False)
-    wire_codex = getattr(a, "codex", False) or getattr(a, "all", False)
-    wire_opencode = getattr(a, "opencode", False) or getattr(a, "all", False)
-    wire_copilot = getattr(a, "copilot", False) or getattr(a, "all", False)
-
-    if not explicit:
-        gemini_dir = os.path.expanduser("~/.gemini")
-        claude_dir = os.path.expanduser("~/.claude")
-        cursor_dir = os.path.expanduser("~/.cursor")
-        codex_dir = _codex_home()
-        detected = []
-        if os.path.isdir(gemini_dir):
-            wire_agy = True
-            detected.append("Antigravity (~/.gemini)")
-        if os.path.isdir(claude_dir):
-            wire_claude = True
-            detected.append("Claude Code (~/.claude)")
-        if os.path.isdir(cursor_dir):
-            wire_cursor = True
-            detected.append("Cursor (~/.cursor)")
-        if os.path.isdir(codex_dir):
-            wire_codex = True
-            detected.append("Codex CLI (~/.codex)")
-        if os.path.isdir(opencode_host.config_dir()):
-            wire_opencode = True
-            detected.append(f"OpenCode ({opencode_host.config_dir(pretty=True)})")
-        if os.path.isdir(copilot_host.home()):
-            wire_copilot = True
-            detected.append(f"Copilot CLI ({copilot_host.home(pretty=True)})")
-
-        if detected:
-            print(f"Auto-detected environments: {', '.join(detected)}")
-        else:
-            print("No specific environment directories detected (~/.gemini, ~/.claude, ~/.cursor, ~/.codex, "
-                  "~/.config/opencode, ~/.copilot).")
-            print("Defaulting to Claude Code uninstall. (Use --agy, --cursor, --codex, --opencode, --copilot, or --all to specify others).")
-            wire_claude = True
-
-    if wire_agy:
+    if targets["agy"]:
         _uninstall_agy(dry_run=dry_run)
-    if wire_claude:
+    if targets["claude"]:
         _uninstall_claude(a, dry_run=dry_run)
-    if wire_cursor:
+    if targets["cursor"]:
         _uninstall_cursor(dry_run=dry_run)
-    if wire_opencode:
+    if targets["opencode"]:
         opencode_host.uninstall(dry_run=dry_run)
-    if wire_copilot:
+    if targets["copilot"]:
         copilot_host.uninstall(dry_run=dry_run, db_path=getattr(a, "db", None))
-    if wire_codex:
+    if targets["codex"]:
         _uninstall_codex(dry_run=dry_run)
-        
+
     print("\nUniversal memory uninstall complete.")
 
 def _uninstall_agy(dry_run: bool = False) -> None:
@@ -3901,18 +3868,7 @@ def cmd_embed(conn, a) -> None:
         print("embed: semantic recall is off (ENGRIM_EMBED=off, or model2vec unavailable) - "
               "the minder stays lexical until a backend is available")
         return
-    rows = conn.execute(
-        "SELECT id, summary, detail FROM memories WHERE project = ? AND status = 'active'",
-        (project,)).fetchall()
-    done = 0
-    for r in rows:
-        if not a.force:
-            ex = conn.execute("SELECT model FROM embedding WHERE memory_id = ?", (r["id"],)).fetchone()
-            if ex and ex[0] == name:
-                continue
-        _embed_row(conn, r["id"], r["summary"], r["detail"], fn, name)
-        done += 1
-    conn.commit()
+    done = _backfill_embeddings(conn, project, fn, name, force=a.force)
     print(f"embedded {done} record(s) with {name} -> project={project}")
 
 

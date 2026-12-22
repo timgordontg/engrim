@@ -1,8 +1,6 @@
 """Tests for the Antigravity (AGY) Lifecycle Hook Adapter."""
 import io
 import json
-import sqlite3
-import pytest
 
 from engrim.adapters.agy import handle_boot, handle_stop, get_project_path
 from engrim.cli import connect, main, add_memory
